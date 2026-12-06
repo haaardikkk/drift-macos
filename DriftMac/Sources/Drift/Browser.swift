@@ -109,7 +109,9 @@ enum Browser {
         if kinds.contains("cache") {
             types.formUnion([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeOfflineWebApplicationCache])
         }
-        if kinds.contains("autofill") { types.formUnion([WKWebsiteDataTypeHashSaltForDeviceIdAndMediaCapture]) }
+        if kinds.contains("autofill"), #available(macOS 14.0, *) {
+            types.formUnion([WKWebsiteDataTypeSearchFieldRecentSearches, WKWebsiteDataTypeHashSalt])
+        }
         guard !types.isEmpty else { return }
         await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
     }
