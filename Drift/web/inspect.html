@@ -2,16 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>Drift Inspect</title>
-  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="ui.css" />
   <style>
     * { box-sizing: border-box; }
     html, body {
       height: 100%;
       margin: 0;
       background: var(--bg);
-      color: var(--text);
-      font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      color: var(--fg);
+      font: 12.5px/1.45 var(--font);
       overflow: hidden;
     }
     .shell {
@@ -24,8 +25,8 @@
       align-items: center;
       gap: 6px;
       padding: 6px 10px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
       backdrop-filter: blur(22px) saturate(160%);
       -webkit-backdrop-filter: blur(22px) saturate(160%);
       flex-shrink: 0;
@@ -39,7 +40,7 @@
     .tab {
       border: 1px solid transparent;
       background: transparent;
-      color: var(--muted);
+      color: var(--dim);
       font: inherit;
       font-weight: 500;
       padding: 5px 10px;
@@ -49,9 +50,9 @@
       align-items: center;
       gap: 6px;
     }
-    .tab:hover { color: var(--text); background: var(--surface-hover); }
+    .tab:hover { color: var(--fg); background: var(--panel2); }
     .tab.active {
-      color: var(--text);
+      color: var(--fg);
       background: var(--accent-soft);
       border-color: color-mix(in srgb, var(--accent) 42%, transparent);
     }
@@ -59,15 +60,15 @@
       font-size: 10px;
       padding: 0 5px;
       border-radius: 999px;
-      background: var(--surface-2);
-      color: var(--muted);
+      background: var(--panel2);
+      color: var(--dim);
     }
     .badge.err { background: rgba(255, 92, 92, 0.18); color: #ff6b6b; }
     .spacer { flex: 1; }
     .tbtn {
-      border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
+      border: 1px solid var(--line);
+      background: var(--panel2);
+      color: var(--fg);
       font: inherit;
       font-size: 11.5px;
       padding: 4px 9px;
@@ -77,7 +78,7 @@
       align-items: center;
       gap: 5px;
     }
-    .tbtn:hover { background: var(--surface-hover); }
+    .tbtn:hover { background: var(--panel); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
     .tbtn.on {
       background: var(--accent);
       border-color: var(--accent);
@@ -89,15 +90,15 @@
       gap: 8px;
       padding: 4px 12px;
       font-size: 11px;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border);
-      background: var(--bg-soft);
+      color: var(--dim);
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       flex-shrink: 0;
     }
-    .target-url { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+    .target-url { color: var(--fg); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
     .main {
       flex: 1;
       min-height: 0;
@@ -114,7 +115,7 @@
       min-width: 200px;
       overflow: auto;
       padding: 8px;
-      border-right: 1px solid var(--border);
+      border-right: 1px solid var(--line);
       font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
       font-size: 12px;
     }
@@ -129,7 +130,7 @@
     }
     @media (max-width: 680px) {
       .split { flex-direction: column; }
-      .dom-col { border-right: 0; border-bottom: 1px solid var(--border); flex: 1; }
+      .dom-col { border-right: 0; border-bottom: 1px solid var(--line); flex: 1; }
       .style-col { flex: 1; }
     }
 
@@ -142,19 +143,19 @@
       text-overflow: ellipsis;
       user-select: none;
     }
-    .node-row:hover { background: var(--surface-hover); }
+    .node-row:hover { background: var(--panel2); }
     .node-row.sel { background: var(--accent-soft); outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
     .t-tag { color: #7cc4ff; }
     .t-id { color: #ffb86c; }
     .t-cls { color: #50fa7b; }
-    .t-attr { color: var(--muted); }
+    .t-attr { color: var(--dim); }
 
     .sec-title {
       font-size: 10.5px;
       font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.06em;
-      color: var(--muted);
+      color: var(--dim);
       margin-bottom: 6px;
     }
     .sel-head {
@@ -162,8 +163,8 @@
       font-size: 12px;
       padding: 6px 8px;
       border-radius: 7px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      background: var(--panel2);
+      border: 1px solid var(--line);
       word-break: break-all;
     }
     .kv-list { display: flex; flex-direction: column; gap: 4px; }
@@ -175,11 +176,11 @@
       font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
       font-size: 11.5px;
     }
-    .kv-k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kv-k { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .kv-v {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--text);
+      background: var(--panel2);
+      border: 1px solid var(--line);
+      color: var(--fg);
       border-radius: 5px;
       padding: 3px 6px;
       font: inherit;
@@ -190,9 +191,9 @@
     .inline-add input {
       flex: 1;
       min-width: 0;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--text);
+      background: var(--panel2);
+      border: 1px solid var(--line);
+      color: var(--fg);
       border-radius: 6px;
       padding: 5px 8px;
       font: 12px ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
@@ -209,7 +210,7 @@
     }
     .log-row {
       padding: 4px 8px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--line);
       white-space: pre-wrap;
       word-break: break-word;
       display: flex;
@@ -217,16 +218,16 @@
     }
     .log-row.error { background: rgba(255, 85, 85, 0.12); color: #ff8e8e; }
     .log-row.warn { background: rgba(255, 195, 77, 0.10); color: #ffd479; }
-    .log-row.cmd { color: var(--muted); }
+    .log-row.cmd { color: var(--dim); }
     .log-row.res { color: #7cc4ff; }
-    .log-time { color: var(--muted); font-size: 10.5px; flex-shrink: 0; }
+    .log-time { color: var(--dim); font-size: 10.5px; flex-shrink: 0; }
     .repl {
       display: flex;
       align-items: center;
       gap: 8px;
       padding: 7px 10px;
-      border-top: 1px solid var(--border);
-      background: var(--surface);
+      border-top: 1px solid var(--line);
+      background: var(--panel);
       flex-shrink: 0;
     }
     .repl span { color: var(--accent); font-weight: 700; font-family: monospace; }
@@ -234,7 +235,7 @@
       flex: 1;
       background: transparent;
       border: 0;
-      color: var(--text);
+      color: var(--fg);
       font: 12.5px ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
       outline: none;
     }
@@ -246,7 +247,7 @@
     th, td {
       text-align: left;
       padding: 6px 10px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--line);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -255,15 +256,15 @@
     th {
       position: sticky;
       top: 0;
-      background: var(--surface);
-      color: var(--muted);
+      background: var(--bg);
+      color: var(--dim);
       font-weight: 600;
       font-size: 11px;
     }
     .empty {
       padding: 28px 16px;
       text-align: center;
-      color: var(--muted);
+      color: var(--faint);
     }
     .box-grid {
       display: grid;
@@ -272,13 +273,13 @@
       font-size: 11px;
     }
     .box-stat {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
+      background: var(--panel2);
+      border: 1px solid var(--line);
       border-radius: 6px;
       padding: 5px 7px;
       text-align: center;
     }
-    .box-stat b { display: block; font-size: 12px; color: var(--text); }
+    .box-stat b { display: block; font-size: 12px; color: var(--fg); }
   </style>
 </head>
 <body>
@@ -340,9 +341,9 @@
 
       <!-- Console -->
       <div class="pane console-pane" id="pane-console">
-        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel)">
           <button class="tbtn" id="clear-console-btn">Clear Console</button>
-          <span style="color:var(--muted);font-size:11px;align-self:center">Logs, uncaught errors, and live JavaScript REPL</span>
+          <span style="color:var(--dim);font-size:11px;align-self:center">Logs, uncaught errors, and live JavaScript REPL</span>
         </div>
         <div class="log-scroll" id="log-list"></div>
         <form class="repl" id="repl-form">
@@ -353,9 +354,9 @@
 
       <!-- Network -->
       <div class="pane table-pane" id="pane-network">
-        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel)">
           <button class="tbtn" id="clear-net-btn">Clear</button>
-          <span style="color:var(--muted);font-size:11px;align-self:center">Live fetch / XHR requests from this page</span>
+          <span style="color:var(--dim);font-size:11px;align-self:center">Live fetch / XHR requests from this page</span>
         </div>
         <div class="table-scroll">
           <table>
@@ -369,14 +370,15 @@
 
       <!-- Storage -->
       <div class="pane table-pane" id="pane-storage">
-        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel)">
           <button class="tbtn" id="reload-storage-btn">↻ Reload Storage</button>
-          <span style="color:var(--muted);font-size:11px;align-self:center">Cookies, localStorage &amp; sessionStorage (non-HttpOnly)</span>
+          <span style="color:var(--dim);font-size:11px;align-self:center">Cookies, localStorage &amp; sessionStorage (non-HttpOnly)</span>
         </div>
         <div class="table-scroll" style="padding:10px 12px" id="storage-body"></div>
       </div>
     </div>
   </div>
+  <script src="bridge.js"></script>
   <script src="inspect.js"></script>
 </body>
 </html>

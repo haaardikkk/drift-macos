@@ -119,7 +119,7 @@
     const attrs = sel.attrs || {};
     const keys = Object.keys(attrs);
     if (!keys.length) {
-      al.innerHTML = '<div style="color:var(--muted);font-size:11.5px">No attributes</div>';
+      al.innerHTML = '<div style="color:var(--dim);font-size:11.5px">No attributes</div>';
     } else {
       keys.forEach((k) => {
         const row = document.createElement('div');
@@ -194,7 +194,7 @@
     const section = (title, obj) => {
       const entries = Object.entries(obj || {});
       let html = `<div class="sec-title" style="margin-top:10px">${esc(title)} (${entries.length})</div>`;
-      if (!entries.length) return html + '<div style="color:var(--muted);font-size:11.5px;margin-bottom:8px">Empty</div>';
+      if (!entries.length) return html + '<div style="color:var(--dim);font-size:11.5px;margin-bottom:8px">Empty</div>';
       html += '<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>';
       entries.forEach(([k, v]) => {
         html += `<tr><td>${esc(k)}</td><td title="${esc(v)}">${esc(v)}</td></tr>`;
@@ -241,6 +241,7 @@
     if (!msg || typeof msg !== 'object') return;
     switch (msg.type) {
       case 'target':
+        if (msg.theme && typeof applyTheme === 'function') applyTheme(msg.theme, msg.accent);
         state.url = msg.url || '';
         $('target-url').textContent = msg.title ? `${msg.title} — ${state.url}` : (state.url || 'Active Tab');
         break;

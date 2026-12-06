@@ -327,7 +327,7 @@ extension BrowserWindow {
     }
 
     private func sendInspectSnapshot(_ target: Tab, standaloneTab: Tab?) {
-        postInspect(["type": "target", "title": target.displayTitle, "url": target.url], only: standaloneTab)
+        postInspect(["type": "target", "title": target.displayTitle, "url": target.url, "theme": Core.isDark ? "dark" : "light", "accent": Core.settings.accent], only: standaloneTab)
         if target.isInternal {
             postInspect(["type": "dom", "nodes": [Any]()], only: standaloneTab)
             return
