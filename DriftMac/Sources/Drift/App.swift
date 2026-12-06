@@ -40,6 +40,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func launchBrowser() {
+        if let arg = CommandLine.arguments.first(where: { $0.hasPrefix("--app=") }) {
+            let id = String(arg.dropFirst("--app=".count))
+            if WebAppStore.isValidId(id), let app = Core.apps.get(id) {
+                Browser.openWindow(app: app)
+                launched = true
+                Browser.startNapping()
+                NSApp.activate(ignoringOtherApps: true)
+                return
+            }
+        }
         if pendingURLs.isEmpty {
             if !Browser.restoreSession() { Browser.openWindow() }
         } else {
@@ -156,6 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item("Zoom Out", #selector(zoomOut), "-", target: self),
             item("Actual Size", #selector(zoomReset), "0", target: self),
             .separator(),
+            item("Downloads", #selector(downloads), "j", target: self),
+            item("Custom Inspect", #selector(toggleInspect), "i", [.command, .option], target: self),
+            item("Install Site as App…", #selector(installSiteApp), target: self),
+            .separator(),
             item("Show or Hide Sidebar", #selector(toggleSidebar), "s", [.command, .control], target: self),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
@@ -251,6 +265,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func findPrevious() { w?.findPrevious() }
     @objc func reload() { w?.reloadPage() }
     @objc func reloadHard() { w?.reloadIgnoringCache() }
+    @objc func downloads() { w?.toggleDownloadsPopover() }
+    @objc func toggleInspect() { w?.toggleInspectDrawer() }
+    @objc func installSiteApp() { w?.installCurrentSiteAsApp() }
     @objc func zoomIn() { w?.zoom(1) }
     @objc func zoomOut() { w?.zoom(-1) }
     @objc func zoomReset() { w?.zoom(0) }

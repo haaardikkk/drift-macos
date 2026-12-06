@@ -59,15 +59,49 @@ extension BrowserWindow {
                 reply(self.settingsPayload())
             }
 
-        // Passwords: not on the Mac yet. The page shows an empty list.
+        // Passwords (CryptoKit AES-GCM + Keychain + Touch ID / Login Password)
         case "pw-list":
-            reply(["type": "pw-list", "items": [Any](), "never": Core.settings.neverSave])
-        case "pw-import", "pw-reveal", "pw-copy", "pw-delete":
-            toast("Saved passwords are coming to Drift for Mac soon. For now, use iCloud Keychain or your password manager.")
+            reply(Self.passwordList())
+
+        case "pw-reveal":
+            let id = str("id", 64)
+            Task { @MainActor in
+                let ok = await VaultStore.authenticate(reason: "Reveal a saved password in Drift")
+                guard ok, let pw = Core.vault.reveal(id) else { return }
+                reply(["type": "pw-revealed", "id": id, "password": pw])
+            }
+
+        case "pw-copy":
+            let id = str("id", 64)
+            Task { @MainActor in
+                let ok = await VaultStore.authenticate(reason: "Copy a saved password in Drift")
+                guard ok, let pw = Core.vault.reveal(id) else { return }
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(pw, forType: .string)
+                // Also tag macOS concealed pasteboard type so clipboard managers skip sensitive secret.
+                pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+                let change = pb.changeCount
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                    if pb.changeCount == change { pb.clearContents() }
+                }
+                self.toast("Password copied (clears in 30s)")
+            }
+
+        case "pw-delete":
+            Core.vault.remove(str("id", 64))
+            reply(Self.passwordList())
+
+        case "pw-import":
+            importPasswordsDialog { added, updated in
+                reply(["type": "pw-imported", "added": added, "updated": updated, "hasFile": (added + updated) > 0])
+                reply(Self.passwordList())
+            }
+
         case "never-remove":
             Core.settings.neverSave.removeAll { $0 == str("origin") }
             Core.saveSettings()
-            reply(["type": "pw-list", "items": [Any](), "never": Core.settings.neverSave])
+            reply(Self.passwordList())
 
         // Bookmarks
         case "bm-list":
@@ -172,6 +206,63 @@ extension BrowserWindow {
         case "open-settings":
             openInternal("settings.html#" + str("section", 40))
 
+        case "open-downloads":
+            openInternal("downloads.html")
+
+        case "notepad-set":
+            Core.settings.notepadText = str("text", 20000)
+            Core.saveSettings()
+
+        case "clip-save":
+            if let arr = m["pins"] as? [Any] {
+                Core.settings.clipboardPins = Array(arr.compactMap { $0 as? String }.filter { !$0.isEmpty }.map { $0.prefixString(2000) }.prefix(20))
+                Core.saveSettings()
+            }
+
+        // Custom downloads manager
+        case "dl-list":
+            reply(Self.downloadsPayload())
+        case "dl-boost":
+            Downloads.shared.tryBoost(str("id", 64))
+        case "dl-pause":
+            Downloads.shared.pause(str("id", 64))
+        case "dl-resume":
+            Downloads.shared.resume(str("id", 64))
+        case "dl-cancel":
+            Downloads.shared.cancel(str("id", 64))
+        case "dl-retry":
+            Downloads.shared.retry(str("id", 64))
+        case "dl-open":
+            if let d = Downloads.shared.items.first(where: { $0.id == str("id", 64) }), !d.filePath.isEmpty {
+                NSWorkspace.shared.open(URL(fileURLWithPath: d.filePath))
+            }
+        case "dl-show":
+            if let d = Downloads.shared.items.first(where: { $0.id == str("id", 64) }), !d.filePath.isEmpty {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: d.filePath)])
+            }
+        case "dl-remove":
+            Downloads.shared.remove(str("id", 64))
+        case "dl-clear":
+            Downloads.shared.clearHistory()
+        case "dl-folder":
+            NSWorkspace.shared.open(Downloads.defaultFolder())
+
+        // Installed desktop web apps (~/Applications/Drift Apps/*.app)
+        case "apps-list":
+            reply(Self.appsList())
+        case "apps-install":
+            if let app = Core.apps.install(name: str("name", 80), url: str("url", 1024)) {
+                toast("Installed “\(app.name)” in ~/Applications/Drift Apps")
+            } else {
+                toast("Enter a valid http/https website URL")
+            }
+            reply(Self.appsList())
+        case "apps-launch":
+            Core.apps.launch(str("id", 64))
+        case "apps-remove":
+            Core.apps.uninstall(str("id", 64))
+            reply(Self.appsList())
+
         case "close-tab":
             closeTab(tab)
 
@@ -210,6 +301,44 @@ extension BrowserWindow {
             "bookmarks": Core.bookmarks.items.prefix(10).map { b -> [String: Any] in ["title": b.title, "url": b.url] },
             "blocked": Core.settings.blockedTotal,
             "asleep": Browser.windows.reduce(0) { $0 + $1.asleepCount },
+            "showClock": Core.settings.showClock,
+            "clockFormat": Core.settings.clockFormat,
+            "clockSeconds": Core.settings.clockSeconds,
+            "clockStyle": Core.settings.clockStyle,
+            "clockSize": Core.settings.clockSize,
+            "showNotepad": Core.settings.showNotepad,
+            "notepadText": Core.settings.notepadText,
+            "clipboardPins": Core.settings.clipboardPins,
+        ]
+    }
+
+    static func downloadsPayload() -> [String: Any] {
+        [
+            "type": "downloads",
+            "boost": Core.settings.downloadBoost,
+            "folder": Downloads.defaultFolder().path,
+            "items": JSONFile.object(Downloads.shared.items),
+        ]
+    }
+
+    static func appsList() -> [String: Any] {
+        ["type": "apps-list", "items": JSONFile.object(Core.apps.items)]
+    }
+
+    static func passwordList() -> [String: Any] {
+        let iso = ISO8601DateFormatter()
+        return [
+            "type": "pw-list",
+            "items": Core.vault.items.sorted { $0.origin < $1.origin }.map { item -> [String: Any] in
+                [
+                    "id": item.id,
+                    "origin": item.origin,
+                    "username": item.username,
+                    "created": iso.string(from: item.created),
+                    "lastUsed": iso.string(from: item.lastUsed),
+                ]
+            },
+            "never": Core.settings.neverSave,
         ]
     }
 
@@ -224,7 +353,7 @@ extension BrowserWindow {
             "theme": Core.isDark ? "dark" : "light",
             "accent": Core.settings.accent,
             "tint": Self.tintPayload(),
-            "hello": false,
+            "hello": true,
             "platform": "mac",
             "version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
             "dataPath": Paths.data.path,
@@ -272,6 +401,13 @@ extension BrowserWindow {
         case "newTabPlace": if ["next", "end"].contains(text) { s.newTabPlace = text }
         case "restoreTabs": s.restoreTabs = b
         case "confirmCloseMany": s.confirmCloseMany = b
+        case "downloadBoost": s.downloadBoost = b
+        case "showClock": s.showClock = b
+        case "clockFormat": if ["12h", "24h"].contains(text) { s.clockFormat = text }
+        case "clockSeconds": s.clockSeconds = b
+        case "clockStyle": if ["minimal", "bold", "serif", "mono", "neon"].contains(text) { s.clockStyle = text }
+        case "clockSize": if ["compact", "medium", "large"].contains(text) { s.clockSize = text }
+        case "showNotepad": s.showNotepad = b
         case "tabCycleOrder": if ["order", "recent"].contains(text) { s.tabCycleOrder = text }
         case "closeUnusedHours": if let n = v as? Int, [0, 12, 24, 168].contains(n) { s.closeUnusedHours = n }
         case "showFullUrl": s.showFullUrl = b

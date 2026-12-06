@@ -1,6 +1,26 @@
 import AppKit
 import WebKit
 
+final class DriftWebView: WKWebView {
+    var onInspectPoint: ((NSPoint) -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard url?.scheme != InternalScheme.scheme else { return }
+        menu.addItem(.separator())
+        let item = NSMenuItem(title: "Inspect Element (Drift)", action: #selector(driftInspectMenu(_:)), keyEquivalent: "")
+        item.target = self
+        let pt = convert(event.locationInWindow, from: nil)
+        item.representedObject = NSValue(point: NSPoint(x: pt.x, y: bounds.height - pt.y))
+        menu.addItem(item)
+    }
+
+    @objc private func driftInspectMenu(_ sender: NSMenuItem) {
+        let pt = (sender.representedObject as? NSValue)?.pointValue ?? .zero
+        onInspectPoint?(pt)
+    }
+}
+
 /// One tab. Its web view can be put to sleep (freed) and woken again where it was.
 @MainActor
 final class Tab: NSObject {
@@ -34,6 +54,8 @@ final class Tab: NSObject {
         if !title.isEmpty { return title }
         if url.hasPrefix(InternalScheme.url("newtab.html")) || url.isEmpty { return "New tab" }
         if url.hasPrefix(InternalScheme.url("settings.html")) { return "Settings" }
+        if url.hasPrefix(InternalScheme.url("downloads.html")) { return "Downloads" }
+        if url.hasPrefix(InternalScheme.url("inspect.html")) { return "Inspect" }
         return UrlUtil.pretty(url)
     }
 
@@ -52,7 +74,13 @@ final class Tab: NSObject {
         if let webView { return webView }
         guard let owner else { fatalError("tab without a window") }
         sleptAt = nil
-        let w = WKWebView(frame: .zero, configuration: configuration ?? owner.makeConfiguration())
+        let cfg = configuration ?? owner.makeConfiguration()
+        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        let w = DriftWebView(frame: .zero, configuration: cfg)
+        w.onInspectPoint = { [weak owner, weak self] pt in
+            guard let self else { return }
+            owner?.openInspectAt(tab: self, point: pt)
+        }
         w.navigationDelegate = owner
         w.uiDelegate = owner
         w.allowsBackForwardNavigationGestures = true

@@ -10,7 +10,7 @@
     <AssemblyName>Drift</AssemblyName>
     <RootNamespace>Drift</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.2.5</Version>
+    <Version>3.2.0</Version>
     <Product>Drift</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

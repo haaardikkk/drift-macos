@@ -16,6 +16,9 @@ enum Paths {
     static var session: URL { data.appendingPathComponent("session.json") }
     static var filters: URL { data.appendingPathComponent("filters.txt") }
     static var wallpaper: URL { data.appendingPathComponent("wallpaper.jpg") }
+    static var downloads: URL { data.appendingPathComponent("downloads.json") }
+    static var vault: URL { data.appendingPathComponent("vault.json") }
+    static var apps: URL { data.appendingPathComponent("apps.json") }
     static var favicons: URL {
         let u = data.appendingPathComponent("favicons", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -104,6 +107,15 @@ struct AppSettings: Codable {
     var blockedTotal = 0
     var neverSave: [String] = []
     var extensionFolders: [String: String] = [:]
+    var downloadBoost = true
+    var showClock = true
+    var clockFormat = "24h"
+    var clockSeconds = false
+    var clockStyle = "minimal"
+    var clockSize = "medium"
+    var showNotepad = true
+    var notepadText = ""
+    var clipboardPins: [String] = []
     var shortcuts: [String: String] = [
         "yt": "https://www.youtube.com/results?search_query=%s",
         "w": "https://en.wikipedia.org/w/index.php?search=%s",
@@ -138,6 +150,9 @@ struct AppSettings: Codable {
         get(.closeUnusedHours, &closeUnusedHours); get(.showFullUrl, &showFullUrl); get(.tabGlow, &tabGlow)
         get(.bookmarkBar, &bookmarkBar); get(.blockedTotal, &blockedTotal)
         get(.neverSave, &neverSave); get(.extensionFolders, &extensionFolders); get(.shortcuts, &shortcuts)
+        get(.downloadBoost, &downloadBoost); get(.showClock, &showClock); get(.clockFormat, &clockFormat)
+        get(.clockSeconds, &clockSeconds); get(.clockStyle, &clockStyle); get(.clockSize, &clockSize)
+        get(.showNotepad, &showNotepad); get(.notepadText, &notepadText); get(.clipboardPins, &clipboardPins)
         get(.windowFrame, &windowFrame)
     }
 }
@@ -392,6 +407,8 @@ enum Core {
     static let history = HistoryStore()
     static let sites = SiteStore()
     static let blocker = AdBlocker()
+    static let vault = VaultStore()
+    static let apps = WebAppStore()
 
     static func saveSettings() { JSONFile.save(settings, Paths.settings) }
 
@@ -399,6 +416,9 @@ enum Core {
         bookmarks.load()
         history.load()
         sites.load()
+        vault.load()
+        apps.load()
+        Downloads.shared.load()
     }
 
     static var isDark: Bool {

@@ -21,14 +21,16 @@ enum Browser {
     }
 
     @discardableResult
-    static func openWindow(isPrivate: Bool = false, url: String? = nil, restore: SessionWindow? = nil) -> BrowserWindow {
+    static func openWindow(isPrivate: Bool = false, url: String? = nil, restore: SessionWindow? = nil, app: InstalledWebApp? = nil) -> BrowserWindow {
         var frame: NSRect?
-        if !isPrivate, let s = restore?.frame ?? Core.settings.windowFrame { frame = NSRectFromString(s) }
+        if !isPrivate, app == nil, let s = restore?.frame ?? Core.settings.windowFrame { frame = NSRectFromString(s) }
         if let f = frame, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(f) }) { frame = nil }
         if let f = frame, windows.contains(where: { $0.window?.frame.origin == f.origin }) { frame = f.offsetBy(dx: 24, dy: -24) }
-        let w = BrowserWindow(isPrivate: isPrivate, frame: frame)
+        let w = BrowserWindow(isPrivate: isPrivate, frame: frame, app: app)
         windows.append(w)
-        if let restore { w.restore(restore) } else { w.newTab(url) }
+        if let app { w.newTab(app.url) }
+        else if let restore { w.restore(restore) }
+        else { w.newTab(url) }
         w.showWindow(nil)
         w.window?.makeKeyAndOrderFront(nil)
         lastMain = w
@@ -83,7 +85,7 @@ enum Browser {
     }
 
     static func saveSession() {
-        let list = windows.filter { !$0.isPrivate && !$0.tabs.isEmpty }.map(\.sessionData)
+        let list = windows.filter { !$0.isPrivate && $0.appInfo == nil && !$0.tabs.isEmpty }.map(\.sessionData)
         JSONFile.save(list, Paths.session)
     }
 

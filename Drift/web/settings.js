@@ -6,6 +6,7 @@ const I = {
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
   sites: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20"/>',
   shortcuts: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
+  apps: '<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/>',
   extensions: '<path d="M19.4 13a1.6 1.6 0 1 1 0 3.2H18v3a2 2 0 0 1-2 2h-3v-1.4a1.6 1.6 0 1 0-3.2 0V21H7a2 2 0 0 1-2-2v-3H3.6a1.6 1.6 0 1 1 0-3.2H5V10a2 2 0 0 1 2-2h3V6.6a1.6 1.6 0 1 1 3.2 0V8h3a2 2 0 0 1 2 2v3Z"/>',
   about: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
   docs: '<path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6.5A2.5 2.5 0 0 0 4 21.5v-2Z"/><path d="M8 7h7M8 11h5"/>',
@@ -24,7 +25,7 @@ const SECTIONS = [
   ['general', 'General', '#64748B'], ['appearance', 'Appearance', '#6366F1'], ['tabs', 'Tabs', '#F59E0B'],
   ['privacy', 'Privacy & security', '#10B981'], ['passwords', 'Passwords', '#EF4444'], ['bookmarks', 'Bookmarks', '#3B82F6'],
   ['history', 'History', '#8B5CF6'], ['sites', 'Sites', '#06B6D4'], ['shortcuts', 'Search shortcuts', '#EC4899'],
-  ['extensions', 'Extensions', '#14B8A6'], ['docs', 'Help & docs', '#84CC16'], ['about', 'About Drift', '#6B7280'],
+  ['apps', 'Installed apps', '#0EA5E9'], ['extensions', 'Extensions', '#14B8A6'], ['docs', 'Help & docs', '#84CC16'], ['about', 'About Drift', '#6B7280'],
 ];
 const ACCENTS = ['#8B5CF6', '#3B82F6', '#06B6D4', '#10B981', '#84CC16', '#F59E0B', '#F97316', '#EF4444', '#EC4899'];
 let S = null;       // settings payload
@@ -63,7 +64,8 @@ function show(id) {
   $$('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.s === sec));
   $('#content').scrollTop = 0;
   ({ passwords: () => Drift.send('pw-list'), bookmarks: () => { Drift.send('bm-list'); Drift.send('bm-sources'); },
-     history: () => Drift.send('hist-list', { q: '' }), sites: () => Drift.send('sites-list'), extensions: () => Drift.send('ext-list'),
+     history: () => Drift.send('hist-list', { q: '' }), sites: () => Drift.send('sites-list'),
+     apps: () => Drift.send('apps-list'), extensions: () => Drift.send('ext-list'),
      about: () => Drift.send('memory'), docs: () => renderDocs(focusHost) }[sec] || (() => {}))();
 }
 addEventListener('hashchange', () => show(location.hash.slice(1)));
@@ -140,7 +142,10 @@ function renderGeneral() {
     block('Downloads', null,
       row('Downloads folder', st.downloadFolder || S.defaultDownloads || 'Downloads',
         h('button', { class: 'btn', onclick: () => Drift.send('download-folder') }, 'Change…')),
-      toggleRow('askWhereToSave', 'Ask where to save each file', 'Shows a Save dialog for every download.')),
+      toggleRow('askWhereToSave', 'Ask where to save each file', 'Shows a Save dialog for every download.'),
+      toggleRow('downloadBoost', 'Download boost', 'Splits compatible downloads across 4 parallel connections for faster speeds.'),
+      row('Downloads manager', 'View active transfers, boosted downloads and history.',
+        h('button', { class: 'btn', onclick: () => Drift.send('open-downloads') }, 'Open Downloads'))),
     block('Search', null,
       row('Search engine', 'Used in the address bar and on new tabs.', engine),
       toggleRow('searchSuggestions', 'Suggest while typing', 'Shows your engine’s suggestions as you type. What you type is sent to that engine.'),
@@ -484,6 +489,37 @@ function renderExtensions(m) {
   );
 }
 Drift.on('ext-list', renderExtensions);
+
+// ───────────── Installed Apps ─────────────
+function renderApps(m) {
+  const items = (m && m.items) || [];
+  const nameIn = h('input', { type: 'text', placeholder: 'App name (e.g. YouTube)' });
+  const urlIn = h('input', { type: 'url', placeholder: 'https://www.youtube.com', style: { flex: '1', minWidth: '180px' } });
+  const install = () => {
+    const u = urlIn.value.trim();
+    if (!u) return;
+    Drift.send('apps-install', { name: nameIn.value.trim(), url: u });
+    nameIn.value = '';
+    urlIn.value = '';
+  };
+  $('#apps').replaceChildren(
+    h('h2', {}, 'Installed apps'),
+    h('p', { class: 'lead' }, 'Turn any website (YouTube, Claude, Netflix, Figma…) into a standalone desktop app window with its own shortcut, using your signed-in Drift session.'),
+    block('Install a website as an app', null,
+      h('div', { class: 'row', style: { gap: '10px', flexWrap: 'wrap' } },
+        nameIn, urlIn, h('button', { class: 'btn primary', onclick: install }, 'Install App'))),
+    h('div', { class: 'group' }, ...(items.length ? items.map((a, i) => {
+      const host = hostOf(a.url);
+      return h('div', { class: 'item', style: { animationDelay: `${Math.min(i, 20) * 15}ms` } },
+        h('div', { class: 'letter', style: { '--c': letterColor(host) } }, (a.name || host).charAt(0).toUpperCase()),
+        h('div', { class: 'txt' }, h('b', {}, a.name || host), h('small', {}, a.url)),
+        h('div', { class: 'acts' },
+          iconBtn('open', 'Open app window', () => Drift.send('apps-launch', { id: a.id })),
+          iconBtn('trash', 'Uninstall app', () => { if (confirm(`Uninstall ${a.name || host}?`)) Drift.send('apps-remove', { id: a.id }); }, true)));
+    }) : [h('div', { class: 'empty' }, 'No installed web apps yet. Visit any site and click "Install as App", or add a URL above.')])),
+  );
+}
+Drift.on('apps-list', renderApps);
 
 // ───────────── About ─────────────
 let memTimer = 0;

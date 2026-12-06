@@ -103,4 +103,24 @@ enum UrlUtil {
         }
         return out
     }
+
+    static func origin(_ url: String?) -> String? {
+        guard let url, let u = URL(string: url),
+              let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = u.host?.lowercased(), !host.isEmpty else { return nil }
+        if let port = u.port {
+            let defPort = (scheme == "https" && port == 443) || (scheme == "http" && port == 80)
+            return defPort ? "\(scheme)://\(host)" : "\(scheme)://\(host):\(port)"
+        }
+        return "\(scheme)://\(host)"
+    }
+
+    static func canUseCredential(entryOrigin: String, pageUrl: String) -> Bool {
+        guard let e = URL(string: entryOrigin), let p = URL(string: pageUrl),
+              let eHost = e.host?.lowercased(), let pHost = p.host?.lowercased(),
+              let eScheme = e.scheme?.lowercased(), let pScheme = p.scheme?.lowercased() else { return false }
+        if eScheme == "https" && pScheme != "https" { return false }
+        if eHost == pHost { return true }
+        return pHost.hasSuffix("." + eHost) || eHost.hasSuffix("." + pHost)
+    }
 }

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Drift Inspect</title>
+  <link rel="stylesheet" href="theme.css" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      overflow: hidden;
+    }
+    .shell {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      backdrop-filter: blur(22px) saturate(160%);
+      -webkit-backdrop-filter: blur(22px) saturate(160%);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .tabs {
+      display: flex;
+      gap: 3px;
+      margin-right: 4px;
+    }
+    .tab {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab:hover { color: var(--text); background: var(--surface-hover); }
+    .tab.active {
+      color: var(--text);
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .badge {
+      font-size: 10px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .badge.err { background: rgba(255, 92, 92, 0.18); color: #ff6b6b; }
+    .spacer { flex: 1; }
+    .tbtn {
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .tbtn:hover { background: var(--surface-hover); }
+    .tbtn.on {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .target-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-soft);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+    }
+    .target-url { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+    .main {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .pane { display: none; flex: 1; min-height: 0; }
+    .pane.active { display: flex; }
+
+    /* Elements split */
+    .split { flex-direction: row; }
+    .dom-col {
+      flex: 1.25;
+      min-width: 200px;
+      overflow: auto;
+      padding: 8px;
+      border-right: 1px solid var(--border);
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      font-size: 12px;
+    }
+    .style-col {
+      flex: 1;
+      min-width: 210px;
+      overflow: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    @media (max-width: 680px) {
+      .split { flex-direction: column; }
+      .dom-col { border-right: 0; border-bottom: 1px solid var(--border); flex: 1; }
+      .style-col { flex: 1; }
+    }
+
+    .node-row {
+      padding: 2px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      user-select: none;
+    }
+    .node-row:hover { background: var(--surface-hover); }
+    .node-row.sel { background: var(--accent-soft); outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+    .t-tag { color: #7cc4ff; }
+    .t-id { color: #ffb86c; }
+    .t-cls { color: #50fa7b; }
+    .t-attr { color: var(--muted); }
+
+    .sec-title {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .sel-head {
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      font-size: 12px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      word-break: break-all;
+    }
+    .kv-list { display: flex; flex-direction: column; gap: 4px; }
+    .kv {
+      display: grid;
+      grid-template-columns: 112px 1fr;
+      gap: 6px;
+      align-items: center;
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      font-size: 11.5px;
+    }
+    .kv-k { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .kv-v {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 5px;
+      padding: 3px 6px;
+      font: inherit;
+      width: 100%;
+    }
+    .kv-v:focus { outline: none; border-color: var(--accent); }
+    .inline-add { display: flex; gap: 6px; margin-top: 6px; }
+    .inline-add input {
+      flex: 1;
+      min-width: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font: 12px ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+    }
+
+    /* Console */
+    .console-pane { flex-direction: column; }
+    .log-scroll {
+      flex: 1;
+      overflow: auto;
+      padding: 8px 10px;
+      font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      font-size: 12px;
+    }
+    .log-row {
+      padding: 4px 8px;
+      border-bottom: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+      display: flex;
+      gap: 8px;
+    }
+    .log-row.error { background: rgba(255, 85, 85, 0.12); color: #ff8e8e; }
+    .log-row.warn { background: rgba(255, 195, 77, 0.10); color: #ffd479; }
+    .log-row.cmd { color: var(--muted); }
+    .log-row.res { color: #7cc4ff; }
+    .log-time { color: var(--muted); font-size: 10.5px; flex-shrink: 0; }
+    .repl {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
+    .repl span { color: var(--accent); font-weight: 700; font-family: monospace; }
+    .repl input {
+      flex: 1;
+      background: transparent;
+      border: 0;
+      color: var(--text);
+      font: 12.5px ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+      outline: none;
+    }
+
+    /* Network & Storage */
+    .table-pane { flex-direction: column; overflow: hidden; }
+    .table-scroll { flex: 1; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td {
+      text-align: left;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+    th {
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+    }
+    .empty {
+      padding: 28px 16px;
+      text-align: center;
+      color: var(--muted);
+    }
+    .box-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      font-size: 11px;
+    }
+    .box-stat {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 7px;
+      text-align: center;
+    }
+    .box-stat b { display: block; font-size: 12px; color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="elements">Elements</button>
+        <button class="tab" data-tab="console">Console <span class="badge" id="con-badge">0</span></button>
+        <button class="tab" data-tab="network">Network <span class="badge" id="net-badge">0</span></button>
+        <button class="tab" data-tab="storage">Storage</button>
+      </div>
+      <div class="spacer"></div>
+      <button class="tbtn" id="pick-btn" title="Select an element on the page with one click">⌖ Pick Element</button>
+      <button class="tbtn" id="refresh-btn" title="Refresh snapshot">↻ Refresh</button>
+      <button class="tbtn" id="popout-btn" title="Open Inspect in a full browser tab">⤢ Tab</button>
+      <button class="tbtn" id="native-btn" title="Open Engine DevTools">⚙ Engine</button>
+      <button class="tbtn" id="close-btn" title="Close Inspect">✕</button>
+    </div>
+    <div class="target-bar">
+      <span>Inspecting:</span>
+      <span class="target-url" id="target-url">Active Tab</span>
+    </div>
+
+    <div class="main">
+      <!-- Elements -->
+      <div class="pane split active" id="pane-elements">
+        <div class="dom-col" id="dom-tree">
+          <div class="empty">Connecting to page…</div>
+        </div>
+        <div class="style-col" id="style-panel">
+          <div>
+            <div class="sec-title">Selected Element</div>
+            <div class="sel-head" id="sel-path">Click Pick Element or right-click an element → Inspect</div>
+          </div>
+          <div>
+            <div class="sec-title">Box Model</div>
+            <div class="box-grid" id="box-stats">
+              <div class="box-stat"><span>Width</span><b>—</b></div>
+              <div class="box-stat"><span>Height</span><b>—</b></div>
+              <div class="box-stat"><span>Padding</span><b>—</b></div>
+              <div class="box-stat"><span>Margin</span><b>—</b></div>
+            </div>
+          </div>
+          <div>
+            <div class="sec-title">Inline &amp; Computed Styles (editable)</div>
+            <div class="kv-list" id="style-list"></div>
+            <div class="inline-add">
+              <input id="new-prop" placeholder="property (e.g. color)" />
+              <input id="new-val" placeholder="value (e.g. #fff)" />
+              <button class="tbtn" id="apply-style-btn">Apply</button>
+            </div>
+          </div>
+          <div>
+            <div class="sec-title">Attributes</div>
+            <div class="kv-list" id="attr-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Console -->
+      <div class="pane console-pane" id="pane-console">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+          <button class="tbtn" id="clear-console-btn">Clear Console</button>
+          <span style="color:var(--muted);font-size:11px;align-self:center">Logs, uncaught errors, and live JavaScript REPL</span>
+        </div>
+        <div class="log-scroll" id="log-list"></div>
+        <form class="repl" id="repl-form">
+          <span>&gt;</span>
+          <input id="repl-input" placeholder="Evaluate JavaScript in active page… (Enter to run)" autocomplete="off" />
+        </form>
+      </div>
+
+      <!-- Network -->
+      <div class="pane table-pane" id="pane-network">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+          <button class="tbtn" id="clear-net-btn">Clear</button>
+          <span style="color:var(--muted);font-size:11px;align-self:center">Live fetch / XHR requests from this page</span>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Method</th><th>Status</th><th>URL</th><th>Duration</th></tr>
+            </thead>
+            <tbody id="net-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Storage -->
+      <div class="pane table-pane" id="pane-storage">
+        <div style="display:flex;gap:6px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--bg-soft)">
+          <button class="tbtn" id="reload-storage-btn">↻ Reload Storage</button>
+          <span style="color:var(--muted);font-size:11px;align-self:center">Cookies, localStorage &amp; sessionStorage (non-HttpOnly)</span>
+        </div>
+        <div class="table-scroll" style="padding:10px 12px" id="storage-body"></div>
+      </div>
+    </div>
+  </div>
+  <script src="inspect.js"></script>
+</body>
+</html>

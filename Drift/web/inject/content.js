@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const API = '__DRIFT_API__';
-  if (window[API]) return;
+  if (window[API] || location.protocol === 'drift:') return;
 
   // Tell sites you don't want your data sold or shared (Global Privacy Control).
   try { Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true }); } catch (e) {}
@@ -116,7 +116,13 @@
 
   if (window.top !== window) return;  // everything below only runs in the main page, not in frames
 
-  const post = (m) => { try { window.chrome.webview.postMessage(m); } catch (e) {} };
+  const post = (m) => {
+    try {
+      if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(m);
+      else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.driftPage)
+        window.webkit.messageHandlers.driftPage.postMessage(m);
+    } catch (e) {}
+  };
 
   // ───────────── a stable address for an element ─────────────
   const unique = (sel) => { try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; } };
@@ -250,7 +256,11 @@
     post({ type: 'pw-capture', u: r.u, p: r.p });
   }
 
-  document.addEventListener('submit', (e) => capture(e.target), true);
+  let pwDirty = false;
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.type === 'password' && e.target.value) pwDirty = true;
+  }, true);
+  document.addEventListener('submit', (e) => { pwDirty = false; capture(e.target); }, true);
   document.addEventListener('click', (e) => {
     const b = e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
     if (!b) return;
@@ -260,6 +270,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target && e.target.type === 'password') capture(e.target.form);
   }, true);
+  window.addEventListener('pagehide', () => { if (pwDirty) { pwDirty = false; capture(document); } });
 
   let loginSent = false;
   let loginTimer = 0;
@@ -319,8 +330,14 @@
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const hint = `${el.name} ${el.id} ${ac} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`.toLowerCase();
     if (type === 'password') {
-      const pwCount = (el.form || document).querySelectorAll('input[type=password]').length;
-      return ac.includes('new-password') || pwCount >= 2 || /new|confirm|create|signup|register/.test(hint) ? 'new-password' : 'password';
+      const scope = el.form || document;
+      const pwCount = scope.querySelectorAll('input[type=password]').length;
+      const submitText = Array.from(scope.querySelectorAll('button,input[type=submit],[role=button]'))
+        .map((b) => (b.textContent || b.value || '').trim()).join(' ').toLowerCase();
+      const pageHint = `${location.pathname} ${submitText}`;
+      return ac.includes('new-password') || pwCount >= 2
+        || /new|confirm|create|signup|register/.test(hint)
+        || /sign[- ]?up|register|create[- ]?account/.test(pageHint) ? 'new-password' : 'password';
     }
     if (!/^(text|email|tel)$/.test(type)) return null;
     if (ac.includes('username') || type === 'email' || /user|email|e-mail|login|identifier|account|phone/.test(hint)) return 'username';
@@ -440,6 +457,10 @@
     const vis = (el) => el && el.offsetParent !== null && !el.disabled && !el.readOnly;
     const boxes = Array.from(document.querySelectorAll('input[type=password]')).filter(vis);
     boxes.forEach((b) => { if (!b.value) { setVal(b, p); glow(b); } });
+    if (boxes.length) {
+      pwDirty = true;
+      boxes[boxes.length - 1].focus();
+    }
     return boxes.length > 0;
   }
 
@@ -749,6 +770,266 @@
     post({ type: 'peek', url: a.href });
   }, true);
 
-  const api = Object.freeze({ snapshot, restore, fill, fillNew, showAccounts, applySite, pick, unhide, reader, floatVideo, unfloat });
+  // ───────────── custom inspect element + console agent (dormant until opened) ─────────────
+  let inspOn = false;
+  let inspPickCleanup = null;
+  let inspBox = null;
+  let origConsole = null;
+  const inspLogs = [];
+  const inspNet = [];
+  const origFetchForInsp = typeof window.fetch === 'function' ? window.fetch : null;
+  const origXhrOpen = XMLHttpRequest.prototype.open;
+  const origXhrSend = XMLHttpRequest.prototype.send;
+
+  function fmtVal(a) {
+    if (typeof a === 'string') return a;
+    if (a instanceof Error) return a.stack || a.message || String(a);
+    try { return JSON.stringify(a); } catch { return String(a); }
+  }
+
+  function pushInspLog(level, args) {
+    const entry = {
+      level,
+      time: new Date().toLocaleTimeString(),
+      text: Array.from(args).map(fmtVal).join(' ')
+    };
+    inspLogs.push(entry);
+    if (inspLogs.length > 250) inspLogs.shift();
+    if (inspOn) post({ type: 'inspect-console', ...entry });
+  }
+
+  function pushInspNet(entry) {
+    inspNet.push(entry);
+    if (inspNet.length > 150) inspNet.shift();
+    if (inspOn) post({ type: 'inspect-network', entry });
+  }
+
+  function ensureInspHooks() {
+    if (origConsole) return;
+    origConsole = {
+      log: console.log.bind(console),
+      info: console.info.bind(console),
+      warn: console.warn.bind(console),
+      error: console.error.bind(console)
+    };
+    ['log', 'info', 'warn', 'error'].forEach((lvl) => {
+      console[lvl] = function (...args) {
+        pushInspLog(lvl, args);
+        return origConsole[lvl](...args);
+      };
+    });
+    window.addEventListener('error', (ev) => {
+      pushInspLog('error', [ev.message || 'Uncaught error', ev.filename ? `${ev.filename}:${ev.lineno}` : '']);
+    });
+    window.addEventListener('unhandledrejection', (ev) => {
+      pushInspLog('error', ['Unhandled rejection:', ev.reason]);
+    });
+    if (origFetchForInsp) {
+      const prevFetch = window.fetch;
+      window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        const t0 = performance.now();
+        return prevFetch.apply(this, arguments).then((res) => {
+          pushInspNet({ method, status: res.status, url, ms: Math.round(performance.now() - t0) });
+          return res;
+        }, (err) => {
+          pushInspNet({ method, status: 'ERR', url, ms: Math.round(performance.now() - t0) });
+          throw err;
+        });
+      };
+    }
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this._driftInsp = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+      return origXhrOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      if (this._driftInsp) {
+        const info = this._driftInsp;
+        const t0 = performance.now();
+        this.addEventListener('loadend', () => {
+          pushInspNet({ method: info.method, status: this.status || 'ERR', url: info.url, ms: Math.round(performance.now() - t0) });
+        }, { once: true });
+      }
+      return origXhrSend.apply(this, arguments);
+    };
+  }
+
+  function inspPath(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el === document.documentElement) return 'html';
+    if (el === document.body) return 'html > body';
+    const parts = [];
+    let cur = el;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+      let s = cur.localName;
+      if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id)) {
+        parts.unshift(`#${cur.id}`);
+        break;
+      }
+      const sibs = cur.parentElement ? Array.from(cur.parentElement.children).filter((x) => x.localName === cur.localName) : [];
+      if (sibs.length > 1) s += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+      parts.unshift(s);
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+
+  function inspResolve(path) {
+    try { return path ? document.querySelector(path) : null; } catch { return null; }
+  }
+
+  function inspDetail(el) {
+    if (!el || el.nodeType !== 1) return null;
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const attrs = {};
+    for (let i = 0; i < Math.min(el.attributes.length, 24); i++) {
+      const a = el.attributes[i];
+      attrs[a.name] = a.value;
+    }
+    const keys = ['display', 'position', 'color', 'backgroundColor', 'fontSize', 'fontFamily',
+      'fontWeight', 'padding', 'margin', 'border', 'borderRadius', 'opacity', 'zIndex', 'flexDirection', 'gap'];
+    const styles = {};
+    keys.forEach((k) => { styles[k] = el.style[k] || cs[k] || ''; });
+    return {
+      path: inspPath(el),
+      tag: el.localName,
+      box: { w: r.width, h: r.height, padding: cs.padding, margin: cs.margin },
+      styles,
+      attrs
+    };
+  }
+
+  function inspHighlight(path) {
+    if (inspBox) { inspBox.remove(); inspBox = null; }
+    const el = typeof path === 'string' ? inspResolve(path) : path;
+    if (!el || !el.getBoundingClientRect) return;
+    const r = el.getBoundingClientRect();
+    inspBox = document.createElement('div');
+    inspBox.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;` +
+      'pointer-events:none;z-index:2147483645;border:2px solid #8b5cf6;background:rgba(139,92,246,.16);border-radius:4px;';
+    document.documentElement.appendChild(inspBox);
+    setTimeout(() => { if (inspBox) { inspBox.remove(); inspBox = null; } }, 1800);
+  }
+
+  function inspectDom(selectedPath) {
+    const nodes = [];
+    const walk = (el, depth) => {
+      if (!el || el.nodeType !== 1 || nodes.length >= 220) return;
+      const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 3).join(' ') : '';
+      let txt = '';
+      if (!el.children.length) txt = (el.textContent || '').trim().slice(0, 60);
+      nodes.push({ path: inspPath(el), tag: el.localName, id: el.id || '', cls, text: txt, depth });
+      if (depth < 7) {
+        for (let i = 0; i < el.children.length && nodes.length < 220; i++) walk(el.children[i], depth + 1);
+      }
+    };
+    if (document.documentElement) walk(document.documentElement, 0);
+    const target = inspResolve(selectedPath) || document.body || document.documentElement;
+    return { nodes, selected: inspDetail(target), logs: inspLogs, net: inspNet, url: location.href, title: document.title };
+  }
+
+  function inspectStart(selectedPath) {
+    inspOn = true;
+    ensureInspHooks();
+    return inspectDom(selectedPath);
+  }
+
+  function inspectStop() {
+    inspOn = false;
+    inspectPick(false);
+    if (inspBox) { inspBox.remove(); inspBox = null; }
+  }
+
+  function inspectPick(active) {
+    if (inspPickCleanup) { inspPickCleanup(); inspPickCleanup = null; }
+    if (!active) return 'off';
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483646;' +
+      'border:2px solid #06b6d4;background:rgba(6,182,212,.16);border-radius:5px;transition:all .06s ease;';
+    document.documentElement.appendChild(box);
+    let cur = null;
+    const over = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === box || el === document.documentElement) return;
+      cur = el;
+      const r = el.getBoundingClientRect();
+      box.style.left = `${r.left}px`; box.style.top = `${r.top}px`;
+      box.style.width = `${r.width}px`; box.style.height = `${r.height}px`;
+    };
+    const click = (e) => {
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      const chosen = cur || document.elementFromPoint(e.clientX, e.clientY);
+      cleanup();
+      if (chosen) post({ type: 'inspect-picked', selected: inspDetail(chosen) });
+    };
+    const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); cleanup(); post({ type: 'inspect-picked', selected: null }); } };
+    const cleanup = () => {
+      removeEventListener('mousemove', over, true);
+      removeEventListener('click', click, true);
+      removeEventListener('keydown', key, true);
+      box.remove();
+      inspPickCleanup = null;
+    };
+    addEventListener('mousemove', over, true);
+    addEventListener('click', click, true);
+    addEventListener('keydown', key, true);
+    inspPickCleanup = cleanup;
+    return 'on';
+  }
+
+  function inspectSelect(path) {
+    const el = inspResolve(path);
+    if (el) inspHighlight(el);
+    return inspDetail(el);
+  }
+
+  function inspectSetStyle(path, prop, value) {
+    const el = inspResolve(path);
+    if (!el) return null;
+    el.style[prop] = value;
+    return inspDetail(el);
+  }
+
+  function inspectSetAttr(path, name, value) {
+    const el = inspResolve(path);
+    if (!el || !name || /^on/i.test(name)) return null;
+    if (value === '') el.removeAttribute(name);
+    else el.setAttribute(name, value);
+    return inspDetail(el);
+  }
+
+  function inspectStorage() {
+    const readStore = (s) => {
+      const out = {};
+      try { for (let i = 0; i < Math.min(s.length, 80); i++) { const k = s.key(i); out[k] = String(s.getItem(k)).slice(0, 500); } } catch {}
+      return out;
+    };
+    const cookies = {};
+    try {
+      (document.cookie || '').split(';').forEach((part) => {
+        const i = part.indexOf('=');
+        if (i > 0) cookies[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+      });
+    } catch {}
+    return { local: readStore(localStorage), session: readStore(sessionStorage), cookies };
+  }
+
+  function inspectEval(code) {
+    try {
+      // eslint-disable-next-line no-eval
+      const res = (0, eval)(String(code || ''));
+      return { result: res === undefined ? 'undefined' : fmtVal(res) };
+    } catch (e) {
+      return { error: e && (e.stack || e.message) ? (e.stack || e.message) : String(e) };
+    }
+  }
+
+  const api = Object.freeze({
+    snapshot, restore, fill, fillNew, showAccounts, applySite, pick, unhide, reader, floatVideo, unfloat,
+    inspectStart, inspectStop, inspectPick, inspectDom, inspectSelect, inspectHighlight: inspHighlight,
+    inspectSetStyle, inspectSetAttr, inspectStorage, inspectEval
+  });
   Object.defineProperty(window, API, { value: api, writable: false, configurable: false, enumerable: false });
 })();

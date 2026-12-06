@@ -4,9 +4,11 @@ import WebKit
 /// Hosts the active WKWebView inside the rounded page card using frame/autoresizing layout so
 /// WebKit's WKFullScreenWindowController can move the web view into fullscreen and back cleanly.
 @MainActor
-private final class CardView: NSView {
+final class CardView: NSView {
+    var onLayout: (() -> Void)?
     override func layout() {
         super.layout()
+        if let onLayout { onLayout(); return }
         for sub in subviews where sub is WKWebView {
             if sub.frame != bounds { sub.frame = bounds }
         }
@@ -25,7 +27,8 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private let sidebar = NSVisualEffectView()
     private let address = AddressField()
     private let tabList = NSStackView()
-    private let card = CardView()
+    let appInfo: InstalledWebApp?
+    let card = CardView()
     private let progressBar = NSView()
     private var progressWidth: NSLayoutConstraint!
     private var sidebarWidth: NSLayoutConstraint!
@@ -41,17 +44,37 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private var reloadButton: IconButton!
     private var starButton: IconButton!
 
+    var keyButton: IconButton!
+    var downloadsButton: IconButton!
+    var downloadsRing: CAShapeLayer!
+    var downloadsBadge: NSTextField!
+    var inspectButton: IconButton!
+    var inspectWebView: WKWebView?
+    var inspectOpen = false
+    var inspectWidth: CGFloat = 390
+    weak var inspectTab: Tab?
+    var pendingInspectPoint: NSPoint?
+    var downloadsPopover: NSPopover?
+    var keyPopover: NSPopover?
+    var savePwPopover: NSPopover?
+    var offeredVaultIds = Set<String>()
+    var offeredVaultAt = Date.distantPast
+    var pendingSavePw: (origin: String, user: String, pass: String, isUpdate: Bool)?
+    var pendingUserField: NSTextField?
+    var downloadsObserver: NSObjectProtocol?
+
     static let newTabURL = InternalScheme.url("newtab.html")
 
-    init(isPrivate: Bool = false, frame: NSRect? = nil) {
+    init(isPrivate: Bool = false, frame: NSRect? = nil, app: InstalledWebApp? = nil) {
         self.isPrivate = isPrivate
+        self.appInfo = app
         dataStore = isPrivate ? .nonPersistent() : .default()
         let rect = frame ?? NSRect(x: 0, y: 0, width: 1280, height: 820)
         let win = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                            backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
-        win.titleVisibility = .hidden
-        win.title = isPrivate ? "Drift: Private" : "Drift"
+        win.titleVisibility = app != nil ? .visible : .hidden
+        win.title = app?.name ?? (isPrivate ? "Drift: Private" : "Drift")
         win.minSize = NSSize(width: 640, height: 420)
         win.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling]
         win.tabbingMode = .disallowed
@@ -111,7 +134,11 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         starButton = IconButton("star", "Bookmark this page (⌘D)", target: self, action: #selector(bookmarkPage))
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let nav = NSStackView(views: [backButton, forwardButton, reloadButton, spacer, starButton])
+        keyButton = IconButton("key.fill", "Saved passwords", target: self, action: #selector(keyButtonClicked))
+        keyButton.isHidden = true
+        downloadsButton = IconButton("arrow.down.circle", "Downloads (⌘J)", target: self, action: #selector(downloadsButtonClicked))
+        inspectButton = IconButton("chevron.left.forwardslash.chevron.right", "Custom Inspect (⌥⌘I)", target: self, action: #selector(inspectButtonClicked))
+        let nav = NSStackView(views: [backButton, forwardButton, reloadButton, spacer, keyButton, downloadsButton, inspectButton, starButton])
         nav.spacing = 2
 
         let newTabButton = NSButton(title: "  New tab", image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!, target: self, action: #selector(newTabClicked))
@@ -190,6 +217,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
             toast.centerXAnchor.constraint(equalTo: card.centerXAnchor),
             toast.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -18),
         ])
+        setupV32()
     }
 
     /// Settings shared by this window's web views.
@@ -246,18 +274,19 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         active = tab
         tab.lastActive = Date()
         let view = tab.wake()
-        for sub in card.subviews where sub is WKWebView && sub !== view { sub.removeFromSuperview() }
+        for sub in card.subviews where sub is WKWebView && sub !== view && sub !== inspectWebView { sub.removeFromSuperview() }
         if view.superview !== card && view.fullscreenState == .notInFullscreen {
             view.translatesAutoresizingMaskIntoConstraints = true
             view.autoresizingMask = [.width, .height]
-            view.frame = card.bounds
             card.addSubview(view, positioned: .below, relativeTo: progressBar)
         }
+        layoutCardContents()
         for case let row as TabRow in tabList.arrangedSubviews { row.isActive = row.tab === tab }
         updateChrome()
         if window?.firstResponder !== address.currentEditor() { window?.makeFirstResponder(view) }
         progressChanged(tab)
         Browser.saveSessionSoon()
+        if inspectOpen { syncInspectToActiveTab() }
     }
 
     func closeTab(_ tab: Tab) {
@@ -352,11 +381,9 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
             if view.superview !== card {
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.autoresizingMask = [.width, .height]
-                view.frame = card.bounds
                 card.addSubview(view, positioned: .below, relativeTo: progressBar)
-            } else {
-                view.frame = card.bounds
             }
+            layoutCardContents()
         }
         card.needsLayout = true
     }
@@ -373,6 +400,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         starButton.contentTintColor = marked ? Core.accent : .secondaryLabelColor
         starButton.isHidden = tab.isInternal
         window?.title = isPrivate ? "Private: \(tab.displayTitle)" : tab.displayTitle
+        updateV32Chrome()
     }
 
     func refreshAllRows() {
@@ -504,7 +532,11 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     }
 
     func windowWillClose(_ notification: Notification) {
-        if !isPrivate { Browser.rememberFrame(window?.frame) }
+        if let obs = downloadsObserver {
+            NotificationCenter.default.removeObserver(obs)
+            downloadsObserver = nil
+        }
+        if !isPrivate && appInfo == nil { Browser.rememberFrame(window?.frame) }
         for t in tabs { t.close() }
         tabs.removeAll()
         Browser.windowClosed(self)
@@ -518,6 +550,20 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     func applyLook() {
         guard let root = window?.contentView else { return }
+        if appInfo != nil {
+            sidebar.isHidden = true
+            card.layer?.cornerRadius = 0
+            NSLayoutConstraint.deactivate(layoutConstraints)
+            layoutConstraints = [
+                card.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                card.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                card.topAnchor.constraint(equalTo: root.topAnchor, constant: 28),
+                card.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            ]
+            NSLayoutConstraint.activate(layoutConstraints)
+            tintLayer.frame = root.bounds
+            return
+        }
         let f = CGFloat(min(16, max(0, Core.settings.pageFrame)))
         let right = Core.settings.sidebarRight
         card.layer?.cornerRadius = CGFloat(min(20, max(0, Core.settings.pageCorners)))

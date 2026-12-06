@@ -56,10 +56,15 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     static let controller: WKUserContentController = {
         let c = WKUserContentController()
         c.add(Bridge.shared, name: name)   // a singleton, so the controller keeping it alive is fine
+        c.add(PageBridge.shared, name: "driftPage")
         c.add(TransferMonitor.shared, name: "driftTransfer")
         c.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         c.addUserScript(WKUserScript(source: gpc, injectionTime: .atDocumentStart, forMainFrameOnly: false))
         c.addUserScript(WKUserScript(source: uploadTracker, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if let raw = try? String(contentsOf: Paths.web.appendingPathComponent("inject/content.js"), encoding: .utf8) {
+            let src = raw.replacingOccurrences(of: "__DRIFT_API__", with: PageBridge.apiName)
+            c.addUserScript(WKUserScript(source: src, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        }
         return c
     }()
 
@@ -124,14 +129,25 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame,
               message.frameInfo.securityOrigin.protocol == InternalScheme.scheme,
               let webView = message.webView,
-              let body = message.body as? [String: Any],
-              let cmd = body["cmd"] as? String else { return }
-        if let ob = OnboardingWindow.current, webView === ob.webView {
+              let body = message.body as? [String: Any] else { return }
+        if let ob = OnboardingWindow.current, webView === ob.webView, let cmd = body["cmd"] as? String {
             ob.handleMessage(cmd, body)
             return
         }
         if let found = Browser.find(webView) {
-            found.window.handleInternal(found.tab, cmd, body)
+            if let cmd = body["cmd"] as? String {
+                found.window.handleInternal(found.tab, cmd, body)
+            } else if let kind = body["type"] as? String, kind.hasPrefix("inspect-"),
+                      webView.url?.path.contains("inspect.html") == true {
+                found.window.handleInspectMessage(kind, body, standaloneTab: found.tab)
+            }
+            return
+        }
+        for w in Browser.windows where w.inspectWebView === webView {
+            if let kind = body["type"] as? String, kind.hasPrefix("inspect-") {
+                w.handleInspectMessage(kind, body, standaloneTab: nil)
+            }
+            return
         }
     }
 
@@ -144,6 +160,23 @@ final class Bridge: NSObject, WKScriptMessageHandler {
               let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         wv.evaluateJavaScript("window.__driftDeliver && window.__driftDeliver(\(json))", completionHandler: nil)
+    }
+}
+
+/// Receives unprivileged page events from injected content.js (password forms, inspect console/network/pick).
+@MainActor
+final class PageBridge: NSObject, WKScriptMessageHandler {
+    static let shared = PageBridge()
+    static let apiName = "__d" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(10)
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              message.frameInfo.securityOrigin.protocol != InternalScheme.scheme,
+              let webView = message.webView,
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String,
+              let found = Browser.find(webView) else { return }
+        found.window.handlePageMessage(found.tab, type, body, source: webView.url?.absoluteString ?? "")
     }
 }
 

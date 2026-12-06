@@ -222,72 +222,443 @@ enum Favicons {
     }
 }
 
-// MARK: - Downloads
+// MARK: - Downloads (custom manager + Pause/Continue + Cancel + Retry + ⚡ Boost)
 
-/// Saves downloads to ~/Downloads, marked as downloaded from the web so macOS checks them before they open.
+struct DownloadRecord: Codable {
+    var id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    var fileName = ""
+    var filePath = ""
+    var url = ""
+    var totalBytes: Int64 = -1
+    var receivedBytes: Int64 = 0
+    var speedBytes: Int64 = 0
+    var state = "downloading" // downloading | paused | completed | interrupted | cancelled
+    var canResume = false
+    var boosted = false
+    var error = ""
+    var startedAt = Date()
+    var completedAt: Date?
+}
+
+/// Custom download manager for Drift on macOS with pause/continue, retry, and multi-stream HTTP range Boost.
 @MainActor
 final class Downloads: NSObject, WKDownloadDelegate {
     static let shared = Downloads()
+    static let changedNotification = Notification.Name("com.drift.browser.downloadsChanged")
 
-    private final class Entry {
-        let download: WKDownload
+    private final class LiveEntry {
+        var id: String
+        weak var download: WKDownload?
+        weak var webView: WKWebView?
+        weak var tab: Tab?
         var file: URL
         var source: URL?
-        weak var tab: Tab?
-
-        init(download: WKDownload, file: URL, source: URL?, tab: Tab?) {
-            self.download = download
-            self.file = file
-            self.source = source
-            self.tab = tab
+        var lastSampleTime = Date()
+        var lastSampleBytes: Int64 = 0
+        init(id: String, download: WKDownload?, webView: WKWebView?, tab: Tab?, file: URL, source: URL?) {
+            self.id = id; self.download = download; self.webView = webView; self.tab = tab; self.file = file; self.source = source
         }
     }
 
-    private var targets: [ObjectIdentifier: Entry] = [:]
+    private(set) var items: [DownloadRecord] = []
+    private var live: [String: LiveEntry] = [:]
+    private var resumeStore: [String: Data] = [:]
+    private var boostTasks: [String: Task<Void, Never>] = [:]
+    private var pollTimer: Timer?
     private(set) var active = 0
 
-    func track(_ download: WKDownload, tab: Tab?) {
+    var activeCount: Int { items.filter { $0.state == "downloading" || $0.state == "paused" }.count }
+
+    var overallProgress: Double {
+        let act = items.filter { $0.state == "downloading" || $0.state == "paused" }
+        guard !act.isEmpty else { return 0 }
+        let total = act.reduce(Int64(0)) { $0 + max(0, $1.totalBytes) }
+        let got = act.reduce(Int64(0)) { $0 + max(0, $1.receivedBytes) }
+        return total > 0 ? min(1, max(0.02, Double(got) / Double(total))) : 0.25
+    }
+
+    func load() {
+        items = JSONFile.load([DownloadRecord].self, Paths.downloads) ?? []
+        for i in items.indices {
+            if items[i].state == "downloading" { items[i].state = "interrupted" }
+            items[i].speedBytes = 0
+        }
+    }
+
+    func save() {
+        JSONFile.save(Array(items.prefix(300)), Paths.downloads)
+    }
+
+    private func notify() {
+        active = activeCount
+        NotificationCenter.default.post(name: Self.changedNotification, object: nil)
+    }
+
+    func track(_ download: WKDownload, tab: Tab?, resumeId: String? = nil) {
         download.delegate = self
         if let tab {
             tab.downloads += 1
             tab.owner?.tabChanged(tab)
         }
-        targets[ObjectIdentifier(download)] = Entry(
-            download: download,
-            file: URL(fileURLWithPath: ""),
-            source: download.originalRequest?.url,
-            tab: tab
-        )
+        let id: String
+        if let resumeId, let idx = items.firstIndex(where: { $0.id == resumeId }) {
+            id = resumeId
+            items[idx].state = "downloading"
+            items[idx].speedBytes = 0
+        } else {
+            let rec = DownloadRecord(url: download.originalRequest?.url?.absoluteString ?? "")
+            id = rec.id
+            items.insert(rec, at: 0)
+        }
+        live[id] = LiveEntry(id: id, download: download, webView: tab?.webView, tab: tab,
+                             file: URL(fileURLWithPath: ""), source: download.originalRequest?.url)
+        ensurePollTimer()
+        notify()
+    }
+
+    private func ensurePollTimer() {
+        guard pollTimer == nil else { return }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.sampleProgress() }
+        }
+    }
+
+    private func sampleProgress() {
+        var any = false
+        let now = Date()
+        for idx in items.indices where items[idx].state == "downloading" && !items[idx].boosted {
+            let id = items[idx].id
+            guard let entry = live[id], let dl = entry.download else { continue }
+            any = true
+            let p = dl.progress
+            let got = p.completedUnitCount
+            let tot = p.totalUnitCount
+            if tot > 0 { items[idx].totalBytes = tot }
+            if got >= 0 { items[idx].receivedBytes = got }
+            let dt = now.timeIntervalSince(entry.lastSampleTime)
+            if dt >= 0.45 {
+                items[idx].speedBytes = max(0, Int64(Double(got - entry.lastSampleBytes) / dt))
+                entry.lastSampleTime = now
+                entry.lastSampleBytes = got
+            }
+        }
+        if any { notify() }
+        if activeCount == 0 {
+            pollTimer?.invalidate()
+            pollTimer = nil
+        }
+    }
+
+    func pause(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        if items[idx].boosted, let t = boostTasks.removeValue(forKey: id) {
+            t.cancel()
+            items[idx].state = "paused"
+            items[idx].speedBytes = 0
+            items[idx].canResume = true
+            notify()
+            save()
+            return
+        }
+        guard let dl = live[id]?.download else { return }
+        dl.cancel { data in
+            Task { @MainActor in
+                if let data { self.resumeStore[id] = data }
+                if let i = self.items.firstIndex(where: { $0.id == id }) {
+                    self.items[i].state = "paused"
+                    self.items[i].speedBytes = 0
+                    self.items[i].canResume = data != nil
+                }
+                self.notify()
+                self.save()
+            }
+        }
+    }
+
+    func resume(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        if items[idx].boosted {
+            runBoosted(id: id, resume: true)
+            return
+        }
+        if let data = resumeStore.removeValue(forKey: id),
+           let wv = live[id]?.webView ?? Browser.windows.first?.active?.webView {
+            let tab = live[id]?.tab
+            wv.resumeDownload(fromResumeData: data) { dl in
+                Task { @MainActor in self.track(dl, tab: tab, resumeId: id) }
+            }
+            return
+        }
+        retry(id)
+    }
+
+    func cancel(_ id: String) {
+        if let t = boostTasks.removeValue(forKey: id) { t.cancel() }
+        resumeStore.removeValue(forKey: id)
+        if let dl = live[id]?.download { dl.cancel(nil) }
+        if let tab = live[id]?.tab {
+            tab.downloads = max(0, tab.downloads - 1)
+            tab.owner?.tabChanged(tab)
+        }
+        live.removeValue(forKey: id)
+        if let idx = items.firstIndex(where: { $0.id == id }) {
+            let part = items[idx].filePath + ".driftpart"
+            try? FileManager.default.removeItem(atPath: part)
+            items[idx].state = "cancelled"
+            items[idx].canResume = false
+            items[idx].speedBytes = 0
+        }
+        notify()
+        save()
+    }
+
+    func retry(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }),
+              items[idx].url.lowercased().hasPrefix("http") else { return }
+        runBoosted(id: id, resume: false)
+    }
+
+    func tryBoost(_ id: String) {
+        guard let idx = items.firstIndex(where: { $0.id == id }),
+              items[idx].url.lowercased().hasPrefix("http"),
+              boostTasks[id] == nil else { return }
+        let urlStr = items[idx].url
+        Task {
+            guard let url = URL(string: urlStr) else { return }
+            var req = URLRequest(url: url, timeoutInterval: 15)
+            req.httpMethod = "HEAD"
+            guard let (_, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode),
+                  let clStr = http.value(forHTTPHeaderField: "Content-Length"),
+                  let len = Int64(clStr), len >= 256 * 1024,
+                  (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes") else { return }
+
+            await MainActor.run {
+                guard let i = self.items.firstIndex(where: { $0.id == id }) else { return }
+                self.items[i].boosted = true
+                self.items[i].totalBytes = len
+                if let dl = self.live[id]?.download { dl.cancel(nil) }
+                self.runBoosted(id: id, resume: false)
+            }
+        }
+    }
+
+    private func runBoosted(id: String, resume: Bool) {
+        boostTasks[id]?.cancel()
+        guard let idx = items.firstIndex(where: { $0.id == id }),
+              let url = URL(string: items[idx].url) else { return }
+
+        items[idx].boosted = true
+        items[idx].state = "downloading"
+        items[idx].error = ""
+        if items[idx].filePath.isEmpty {
+            items[idx].filePath = Self.unique(Self.defaultFolder().appendingPathComponent(Self.safeName(items[idx].fileName))).path
+        }
+        let destPath = items[idx].filePath
+        let partPath = destPath + ".driftpart"
+        let sourceURL = url
+
+        boostTasks[id] = Task {
+            do {
+                let headReq: URLRequest = { var r = URLRequest(url: sourceURL); r.httpMethod = "HEAD"; return r }()
+                let (_, headResp) = try await URLSession.shared.data(for: headReq)
+                let http = headResp as? HTTPURLResponse
+                let total = Int64(http?.value(forHTTPHeaderField: "Content-Length") ?? "") ?? items[idx].totalBytes
+                let ranges = (http?.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
+                let streams = (ranges && total >= 256 * 1024) ? 4 : 1
+
+                if !resume || !FileManager.default.fileExists(atPath: partPath) {
+                    FileManager.default.createFile(atPath: partPath, contents: nil)
+                    if total > 0 {
+                        let fh = try FileHandle(forWritingTo: URL(fileURLWithPath: partPath))
+                        try fh.truncate(atOffset: UInt64(total))
+                        try fh.close()
+                    }
+                }
+
+                await MainActor.run {
+                    if let i = self.items.firstIndex(where: { $0.id == id }) {
+                        if total > 0 { self.items[i].totalBytes = total }
+                        if !resume { self.items[i].receivedBytes = 0 }
+                    }
+                    self.notify()
+                }
+
+                if streams == 1 || total <= 0 {
+                    let (tmp, _) = try await URLSession.shared.download(from: sourceURL)
+                    try? FileManager.default.removeItem(atPath: partPath)
+                    try? FileManager.default.removeItem(atPath: destPath)
+                    try FileManager.default.moveItem(at: tmp, to: URL(fileURLWithPath: destPath))
+                } else {
+                    let lock = NSLock()
+                    var totalGot: Int64 = 0
+                    var lastReport = Date()
+                    var lastBytes: Int64 = 0
+                    let chunk = (total + Int64(streams) - 1) / Int64(streams)
+
+                    try await withThrowingTaskGroup(of: Void.self) { group in
+                        for s in 0..<streams {
+                            let start = Int64(s) * chunk
+                            let end = min(total - 1, start + chunk - 1)
+                            if start > end { continue }
+                            group.addTask {
+                                var r = URLRequest(url: sourceURL)
+                                r.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+                                let (bytes, _) = try await URLSession.shared.bytes(for: r)
+                                let fh = try FileHandle(forWritingTo: URL(fileURLWithPath: partPath))
+                                defer { try? fh.close() }
+                                try fh.seek(toOffset: UInt64(start))
+                                var buf = [UInt8]()
+                                buf.reserveCapacity(65536)
+                                for try await b in bytes {
+                                    try Task.checkCancellation()
+                                    buf.append(b)
+                                    if buf.count >= 65536 {
+                                        fh.write(Data(buf))
+                                        let written = Int64(buf.count)
+                                        buf.removeAll(keepingCapacity: true)
+                                        lock.lock()
+                                        totalGot += written
+                                        let cur = totalGot
+                                        let dt = Date().timeIntervalSince(lastReport)
+                                        let shouldNotify = dt >= 0.25
+                                        let spd = shouldNotify ? Int64(Double(cur - lastBytes) / max(0.1, dt)) : -1
+                                        if shouldNotify { lastReport = Date(); lastBytes = cur }
+                                        lock.unlock()
+                                        if shouldNotify {
+                                            await MainActor.run {
+                                                if let i = self.items.firstIndex(where: { $0.id == id }) {
+                                                    self.items[i].receivedBytes = cur
+                                                    self.items[i].speedBytes = max(0, spd)
+                                                }
+                                                self.notify()
+                                            }
+                                        }
+                                    }
+                                }
+                                if !buf.isEmpty { fh.write(Data(buf)) }
+                            }
+                        }
+                        try await group.waitForAll()
+                    }
+                    try? FileManager.default.removeItem(atPath: destPath)
+                    try FileManager.default.moveItem(atPath: partPath, toPath: destPath)
+                }
+
+                await MainActor.run {
+                    let finalURL = URL(fileURLWithPath: destPath)
+                    Self.applyQuarantine(finalURL, source: sourceURL)
+                    if let i = self.items.firstIndex(where: { $0.id == id }) {
+                        self.items[i].state = "completed"
+                        self.items[i].speedBytes = 0
+                        self.items[i].canResume = false
+                        self.items[i].completedAt = Date()
+                        if self.items[i].totalBytes > 0 { self.items[i].receivedBytes = self.items[i].totalBytes }
+                    }
+                    if let tab = self.live[id]?.tab {
+                        tab.downloads = max(0, tab.downloads - 1)
+                        tab.owner?.tabChanged(tab)
+                    }
+                    self.live.removeValue(forKey: id)
+                    self.boostTasks.removeValue(forKey: id)
+                    self.notify()
+                    self.save()
+                    Browser.toast("Downloaded \(finalURL.lastPathComponent)", action: "Show") {
+                        NSWorkspace.shared.activateFileViewerSelecting([finalURL])
+                    }
+                }
+            } catch is CancellationError {
+                await MainActor.run { self.boostTasks.removeValue(forKey: id) }
+            } catch {
+                await MainActor.run {
+                    if let i = self.items.firstIndex(where: { $0.id == id }) {
+                        self.items[i].state = "interrupted"
+                        self.items[i].error = error.localizedDescription
+                        self.items[i].speedBytes = 0
+                    }
+                    self.boostTasks.removeValue(forKey: id)
+                    self.notify()
+                    self.save()
+                }
+            }
+        }
+    }
+
+    func remove(_ id: String) {
+        if items.first(where: { $0.id == id })?.state == "downloading" { cancel(id) }
+        items.removeAll { $0.id == id }
+        notify()
+        save()
+    }
+
+    func clearHistory() {
+        items.removeAll { $0.state == "completed" || $0.state == "cancelled" || $0.state == "interrupted" }
+        notify()
+        save()
+    }
+
+    static func defaultFolder() -> URL {
+        let fm = FileManager.default
+        let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private static func safeName(_ suggested: String) -> String {
+        let raw = (suggested as NSString).lastPathComponent
+        var name = raw
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\0", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty || name == "." || name == ".." || name.hasPrefix(".") {
+            name = "download" + (name.hasPrefix(".") && name != "." && name != ".." ? name : "")
+        }
+        return name
+    }
+
+    private static func applyQuarantine(_ fileURL: URL, source: URL?) {
+        var values = URLResourceValues()
+        var q: [String: Any] = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": "Drift"]
+        if let src = source, let scheme = src.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            q["LSQuarantineDataURL"] = src as NSURL
+        }
+        values.quarantineProperties = q
+        var mutableFile = fileURL
+        try? mutableFile.setResourceValues(values)
     }
 
     nonisolated func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
         let run: () -> Void = {
             MainActor.assumeIsolated {
-                let fm = FileManager.default
-                let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
-                    ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-
-                let raw = (suggestedFilename as NSString).lastPathComponent
-                var name = raw
-                    .replacingOccurrences(of: "/", with: "-")
-                    .replacingOccurrences(of: ":", with: "-")
-                    .replacingOccurrences(of: "\0", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if name.isEmpty || name == "." || name == ".." || name.hasPrefix(".") {
-                    name = "download" + (name.hasPrefix(".") && name != "." && name != ".." ? name : "")
-                }
-
-                let file = Self.unique(dir.appendingPathComponent(name))
-                let id = ObjectIdentifier(download)
-                if let entry = self.targets[id] {
+                let dir = Self.defaultFolder()
+                let file = Self.unique(dir.appendingPathComponent(Self.safeName(suggestedFilename)))
+                let key = ObjectIdentifier(download)
+                var matchedId: String?
+                for (id, entry) in self.live where entry.download.map({ ObjectIdentifier($0) }) == key {
                     entry.file = file
                     entry.source = entry.source ?? download.originalRequest?.url
-                } else {
-                    self.targets[id] = Entry(download: download, file: file, source: download.originalRequest?.url, tab: nil)
+                    matchedId = id
+                    break
                 }
-                self.active += 1
+                if matchedId == nil {
+                    let rec = DownloadRecord(fileName: file.lastPathComponent, filePath: file.path, url: download.originalRequest?.url?.absoluteString ?? "")
+                    matchedId = rec.id
+                    self.items.insert(rec, at: 0)
+                    self.live[rec.id] = LiveEntry(id: rec.id, download: download, webView: nil, tab: nil, file: file, source: download.originalRequest?.url)
+                } else if let matchedId, let i = self.items.firstIndex(where: { $0.id == matchedId }) {
+                    self.items[i].fileName = file.lastPathComponent
+                    self.items[i].filePath = file.path
+                    if response.expectedContentLength > 0 { self.items[i].totalBytes = response.expectedContentLength }
+                    self.items[i].url = self.items[i].url.isEmpty ? (download.originalRequest?.url?.absoluteString ?? "") : self.items[i].url
+                }
+                self.notify()
                 Browser.toast("Downloading \(file.lastPathComponent)…")
+                if Core.settings.downloadBoost, let matchedId, response.expectedContentLength >= 512 * 1024 {
+                    self.tryBoost(matchedId)
+                }
                 completionHandler(file)
             }
         }
@@ -297,24 +668,25 @@ final class Downloads: NSObject, WKDownloadDelegate {
     nonisolated func downloadDidFinish(_ download: WKDownload) {
         let run: () -> Void = {
             MainActor.assumeIsolated {
-                self.active = max(0, self.active - 1)
-                guard let t = self.targets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+                let key = ObjectIdentifier(download)
+                guard let id = self.live.first(where: { $0.value.download.map({ ObjectIdentifier($0) }) == key })?.key,
+                      let t = self.live.removeValue(forKey: id) else { return }
                 if let tab = t.tab {
                     tab.downloads = max(0, tab.downloads - 1)
                     tab.owner?.tabChanged(tab)
                 }
                 let fileURL = t.file
-                guard !fileURL.path.isEmpty, FileManager.default.fileExists(atPath: fileURL.path) else { return }
-
-                var values = URLResourceValues()
-                var q: [String: Any] = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": "Drift"]
-                if let src = t.source, let scheme = src.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                    q["LSQuarantineDataURL"] = src as NSURL
+                if let i = self.items.firstIndex(where: { $0.id == id }) {
+                    if self.items[i].boosted && self.boostTasks[id] != nil { return }
+                    self.items[i].state = "completed"
+                    self.items[i].speedBytes = 0
+                    self.items[i].completedAt = Date()
+                    if self.items[i].totalBytes > 0 { self.items[i].receivedBytes = self.items[i].totalBytes }
                 }
-                values.quarantineProperties = q
-                var mutableFile = fileURL
-                try? mutableFile.setResourceValues(values)
-
+                self.notify()
+                self.save()
+                guard !fileURL.path.isEmpty, FileManager.default.fileExists(atPath: fileURL.path) else { return }
+                Self.applyQuarantine(fileURL, source: t.source)
                 DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: fileURL.path)
                 Browser.toast("Downloaded \(fileURL.lastPathComponent)", action: "Show") {
                     NSWorkspace.shared.activateFileViewerSelecting([fileURL])
@@ -327,12 +699,23 @@ final class Downloads: NSObject, WKDownloadDelegate {
     nonisolated func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
         let run: () -> Void = {
             MainActor.assumeIsolated {
-                self.active = max(0, self.active - 1)
-                let entry = self.targets.removeValue(forKey: ObjectIdentifier(download))
+                let key = ObjectIdentifier(download)
+                guard let id = self.live.first(where: { $0.value.download.map({ ObjectIdentifier($0) }) == key })?.key else { return }
+                if let i = self.items.firstIndex(where: { $0.id == id }), self.items[i].boosted && self.boostTasks[id] != nil { return }
+                if let i = self.items.firstIndex(where: { $0.id == id }), self.items[i].state == "paused" { return }
+                let entry = self.live.removeValue(forKey: id)
                 if let tab = entry?.tab {
                     tab.downloads = max(0, tab.downloads - 1)
                     tab.owner?.tabChanged(tab)
                 }
+                if let i = self.items.firstIndex(where: { $0.id == id }) {
+                    self.items[i].state = (error as NSError).code == NSURLErrorCancelled ? "cancelled" : "interrupted"
+                    self.items[i].error = error.localizedDescription
+                    self.items[i].speedBytes = 0
+                    if let resumeData { self.resumeStore[id] = resumeData; self.items[i].canResume = true }
+                }
+                self.notify()
+                self.save()
                 let name = (entry?.file.path.isEmpty == false ? entry?.file.lastPathComponent : nil) ?? "the file"
                 if (error as NSError).code != NSURLErrorCancelled { Browser.toast("Couldn't download \(name)") }
             }
