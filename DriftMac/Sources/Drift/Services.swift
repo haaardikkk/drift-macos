@@ -518,14 +518,15 @@ final class Downloads: NSObject, WKDownloadDelegate {
                                         fh.write(Data(buf))
                                         let written = Int64(buf.count)
                                         buf.removeAll(keepingCapacity: true)
-                                        lock.lock()
-                                        totalGot += written
-                                        let cur = totalGot
-                                        let dt = Date().timeIntervalSince(lastReport)
-                                        let shouldNotify = dt >= 0.25
-                                        let spd = shouldNotify ? Int64(Double(cur - lastBytes) / max(0.1, dt)) : -1
-                                        if shouldNotify { lastReport = Date(); lastBytes = cur }
-                                        lock.unlock()
+                                        let (shouldNotify, cur, spd): (Bool, Int64, Int64) = lock.withLock {
+                                            totalGot += written
+                                            let c = totalGot
+                                            let dt = Date().timeIntervalSince(lastReport)
+                                            let notifyNow = dt >= 0.25
+                                            let s = notifyNow ? Int64(Double(c - lastBytes) / max(0.1, dt)) : -1
+                                            if notifyNow { lastReport = Date(); lastBytes = c }
+                                            return (notifyNow, c, s)
+                                        }
                                         if shouldNotify {
                                             await MainActor.run {
                                                 if let i = self.items.firstIndex(where: { $0.id == id }) {
@@ -569,7 +570,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
                     }
                 }
             } catch is CancellationError {
-                await MainActor.run { self.boostTasks.removeValue(forKey: id) }
+                await MainActor.run { _ = self.boostTasks.removeValue(forKey: id) }
             } catch {
                 await MainActor.run {
                     if let i = self.items.firstIndex(where: { $0.id == id }) {

@@ -29,7 +29,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private let tabList = NSStackView()
     let appInfo: InstalledWebApp?
     let card = CardView()
-    private let progressBar = NSView()
+    let progressBar = NSView()
     private var progressWidth: NSLayoutConstraint!
     private var sidebarWidth: NSLayoutConstraint!
     private var layoutConstraints: [NSLayoutConstraint] = []
@@ -42,7 +42,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private var backButton: IconButton!
     private var forwardButton: IconButton!
     private var reloadButton: IconButton!
-    private var starButton: IconButton!
+    var starButton: IconButton!
 
     var keyButton: IconButton!
     var downloadsButton: IconButton!
