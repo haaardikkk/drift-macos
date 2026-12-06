@@ -150,10 +150,15 @@
 
   // ───────────── tab sleep: snapshot & restore ─────────────
   const SKIP = new Set(['password', 'hidden', 'file', 'submit', 'button', 'image', 'reset']);
-  function sensitive(el) {
+  function isPaymentField(el) {
+    if (!el || !el.getAttribute) return false;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-    const nm = `${el.name || ''} ${el.id || ''}`.toLowerCase();
-    return /cc-|one-time-code|password/.test(ac) || /card.?(num|no)|cvv|cvc|\bssn\b|\botp\b|\bpin\b/.test(nm);
+    const nm = `${el.name || ''} ${el.id || ''} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`.toLowerCase();
+    return /cc-|one-time-code/.test(ac) || /card.?(num|no|holder|name)|cvv|cvc|csc|expir|pan\b|iban|routing|\bssn\b|\botp\b/.test(nm);
+  }
+  function sensitive(el) {
+    const ac = (el && el.getAttribute && el.getAttribute('autocomplete') || '').toLowerCase();
+    return isPaymentField(el) || /password/.test(ac) || /\bpin\b/i.test(`${el.name || ''} ${el.id || ''}`);
   }
 
   function snapshot() {
@@ -228,6 +233,7 @@
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (!t || t.localName !== 'input' || !/^(email|text|tel)$/i.test(t.type || 'text')) return;
+    if (isPaymentField(t)) return;
     const hint = `${t.name} ${t.id} ${t.getAttribute('autocomplete') || ''} ${t.type}`;
     if (/user|email|login|account|identifier|phone/i.test(hint) && t.value) {
       lastUser = t.value;
@@ -237,11 +243,11 @@
 
   function findLogin(root) {
     root = root || document;
-    const pw = Array.from(root.querySelectorAll('input[type=password]')).find((p) => p.value);
+    const pw = Array.from(root.querySelectorAll('input[type=password]')).find((p) => p.value && !isPaymentField(p));
     if (!pw) return null;
     let user = '';
     root.querySelectorAll('input').forEach((i) => {
-      if (!/^(text|email|tel|)$/i.test(i.getAttribute('type') || '') || !i.value) return;
+      if (!/^(text|email|tel|)$/i.test(i.getAttribute('type') || '') || !i.value || isPaymentField(i)) return;
       if (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING) user = i.value;
     });
     return { u: user || lastUser, p: pw.value };
@@ -326,6 +332,7 @@
 
   function fieldKind(el) {
     if (!el || el.localName !== 'input' || el.disabled || el.readOnly) return null;
+    if (isPaymentField(el)) return null;
     const type = (el.getAttribute('type') || 'text').toLowerCase();
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const hint = `${el.name} ${el.id} ${ac} ${el.getAttribute('aria-label') || ''} ${el.placeholder || ''}`.toLowerCase();
