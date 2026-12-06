@@ -43,7 +43,7 @@ final class OnboardingWindow: NSWindowController, NSWindowDelegate, WKNavigation
         win.title = "Welcome to Drift"
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
-        win.backgroundColor = NSColor(srgbRed: 0.03, green: 0.03, blue: 0.06, alpha: 1)
+        win.backgroundColor = NSColor(srgbRed: 0.035, green: 0.035, blue: 0.043, alpha: 1)
         win.center()
 
         super.init(window: win)

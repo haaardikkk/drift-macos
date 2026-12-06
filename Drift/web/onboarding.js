@@ -1,4 +1,4 @@
-const ACCENTS = ['#8B5CF6', '#3B82F6', '#06B6D4', '#10B981', '#84CC16', '#F59E0B', '#F97316', '#EF4444', '#EC4899'];
+const ACCENTS = ['#FF5A1F', '#F97316', '#F59E0B', '#10B981', '#06B6D4', '#3B82F6', '#8B5CF6', '#EC4899', '#EF4444'];
 
 const TOGGLES = [
   ['blockAds', 'Block ads and trackers', 'Stopped before they load, so pages are lighter and faster.', true],
@@ -14,7 +14,7 @@ const state = {
   userName: '',
   theme: 'dark',
   accent: ACCENTS[0],
-  wallpaper: 'gradient:aurora',
+  wallpaper: 'solid:graphite',
   searchEngine: 'duckduckgo',
   sleepMinutes: 3,
   autoFloatVideo: true,
@@ -35,9 +35,7 @@ if (isMac) {
   if (sysBtn) sysBtn.textContent = 'Match macOS';
   const pwCard = $('.step[data-step="6"] .import .card:nth-child(2)');
   if (pwCard) {
-    pwCard.querySelector('p').textContent = 'Drift for Mac works with iCloud Keychain and your Mac password manager. Built-in encrypted password storage is coming soon.';
-    const ol = pwCard.querySelector('.howto'); if (ol) ol.style.display = 'none';
-    const row = pwCard.querySelector('.row'); if (row) row.style.display = 'none';
+    pwCard.querySelector('p').textContent = 'Drift for Mac encrypts saved passwords with CryptoKit AES-GCM + Keychain, protected by Touch ID or your Mac password. Import any browser CSV cleanly:';
   }
   const keys = $('.step[data-step="7"] .keys');
   if (keys) {
@@ -63,8 +61,8 @@ let W = 0, H = 0, dots = [], burst = [];
 function resize() { W = fx.width = innerWidth * devicePixelRatio; H = fx.height = innerHeight * devicePixelRatio; }
 resize();
 addEventListener('resize', resize);
-for (let i = 0; i < 90; i++) {
-  dots.push({ x: Math.random(), y: Math.random(), r: Math.random() * 1.6 + .3, s: Math.random() * .00025 + .00005, a: Math.random() * Math.PI * 2, o: Math.random() * .5 + .15 });
+for (let i = 0; i < 42; i++) {
+  dots.push({ x: Math.random(), y: Math.random(), r: Math.random() * 1.2 + .35, s: Math.random() * .00018 + .00004, a: Math.random() * Math.PI * 2, o: Math.random() * .26 + .08 });
 }
 function accentRgb() {
   const c = state.accent.replace('#', '');
@@ -100,22 +98,11 @@ function frame() {
 }
 requestAnimationFrame(frame);
 
-function confetti() {
-  const colors = [state.accent, '#22d3ee', '#34d399', '#f472b6', '#fbbf24', '#ffffff'];
-  for (let i = 0; i < 180; i++) {
-    const ang = -Math.PI / 2 + (Math.random() - .5) * 1.6;
-    const sp = (Math.random() * 14 + 7) * devicePixelRatio;
-    burst.push({
-      x: W / 2, y: H * 0.42, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
-      w: (Math.random() * 6 + 4) * devicePixelRatio, h: (Math.random() * 10 + 4) * devicePixelRatio,
-      rot: Math.random() * 6, vr: (Math.random() - .5) * .3, c: colors[i % colors.length], life: 140 + Math.random() * 60,
-    });
-  }
-}
+function confetti() {}
 
 // ───────────── welcome wordmark ─────────────
 $('#word').textContent = '';
-'Drift'.split('').forEach((ch, i) => $('#word').append(h('span', { style: { animationDelay: `${0.45 + i * 0.09}s` } }, ch)));
+'Drift'.split('').forEach((ch, i) => $('#word').append(h('span', { style: { animationDelay: `${0.18 + i * 0.055}s` } }, ch)));
 
 // ───────────── steps ─────────────
 const progress = $('#progress');
@@ -139,22 +126,10 @@ function go(n) {
   if (n === 4) setTimeout(typingDemo, 500);
   if (n === LAST) {
     $('#final').textContent = state.userName ? `You're all set, ${state.userName}` : "You're all set";
-    setTimeout(confetti, 700);
   }
-  if (n !== prev) dust();
 }
 
-function dust() {
-  // a little sparkle sweep each time you move on
-  const [r, g, b] = accentRgb();
-  for (let i = 0; i < 26; i++) {
-    burst.push({
-      x: W * (0.3 + Math.random() * 0.4), y: H * (0.45 + Math.random() * 0.2),
-      vx: (Math.random() - .5) * 6 * devicePixelRatio, vy: -(Math.random() * 5 + 2) * devicePixelRatio,
-      w: 3 * devicePixelRatio, h: 3 * devicePixelRatio, rot: 0, vr: 0, c: `rgb(${r},${g},${b})`, life: 50 + Math.random() * 30,
-    });
-  }
-}
+function dust() {}
 
 $$('[data-next]').forEach((b) => { b.onclick = () => go(state.step + 1); });
 $('#next').onclick = () => go(state.step + 1);
@@ -168,7 +143,7 @@ addEventListener('keydown', (e) => {
 $('#name').addEventListener('input', (e) => {
   state.userName = e.target.value.trim();
   $('#wave').innerHTML = '';
-  if (state.userName) $('#wave').append('Nice to meet you, ', h('b', {}, state.userName), ' ', h('span', { class: 'hand' }, '👋'));
+  if (state.userName) $('#wave').append('Nice to meet you, ', h('b', {}, state.userName));
 });
 
 // look
@@ -210,7 +185,7 @@ function makePreview(mode) {
       h('div', { class: 'pv-page' },
         h('div', { class: 'pv-hero' }), h('div', { class: 'pv-line' }), h('div', { class: 'pv-line s' }), h('div', { class: 'pv-btn' }),
         h('div', { class: 'pv-nt' },
-          h('div', { class: 'wp wp-aurora' }, h('i'), h('i'), h('i'), h('i'), h('b')),
+          h('div', { class: 'wp' }, h('i'), h('i'), h('i'), h('i'), h('b')),
           h('div', { class: 'pv-ntc' },
             h('div', { class: 'pv-clock' }, '9:41'),
             h('div', { class: 'pv-hello' }, 'Good morning'),
