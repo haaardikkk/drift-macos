@@ -1,6 +1,18 @@
 import AppKit
 import WebKit
 
+/// Hosts the active WKWebView inside the rounded page card using frame/autoresizing layout so
+/// WebKit's WKFullScreenWindowController can move the web view into fullscreen and back cleanly.
+@MainActor
+private final class CardView: NSView {
+    override func layout() {
+        super.layout()
+        for sub in subviews where sub is WKWebView {
+            if sub.frame != bounds { sub.frame = bounds }
+        }
+    }
+}
+
 /// A Drift window: tabs down the side, the page on a rounded card.
 @MainActor
 final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
@@ -13,7 +25,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private let sidebar = NSVisualEffectView()
     private let address = AddressField()
     private let tabList = NSStackView()
-    private let card = NSView()
+    private let card = CardView()
     private let progressBar = NSView()
     private var progressWidth: NSLayoutConstraint!
     private var sidebarWidth: NSLayoutConstraint!
@@ -41,6 +53,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         win.titleVisibility = .hidden
         win.title = isPrivate ? "Drift: Private" : "Drift"
         win.minSize = NSSize(width: 640, height: 420)
+        win.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling]
         win.tabbingMode = .disallowed
         win.isReleasedWhenClosed = false
         win.backgroundColor = isPrivate ? NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0.10, green: 0.08, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.93, green: 0.91, blue: 0.98, alpha: 1) } : .windowBackgroundColor
@@ -234,15 +247,11 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         tab.lastActive = Date()
         let view = tab.wake()
         for sub in card.subviews where sub is WKWebView && sub !== view { sub.removeFromSuperview() }
-        if view.superview !== card {
-            view.translatesAutoresizingMaskIntoConstraints = false
+        if view.superview !== card && view.fullscreenState == .notInFullscreen {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.autoresizingMask = [.width, .height]
+            view.frame = card.bounds
             card.addSubview(view, positioned: .below, relativeTo: progressBar)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-                view.topAnchor.constraint(equalTo: card.topAnchor),
-                view.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            ])
         }
         for case let row as TabRow in tabList.arrangedSubviews { row.isActive = row.tab === tab }
         updateChrome()
@@ -335,6 +344,21 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
             progressWidth.animator().constant = loading ? max(0.08, tab.progress) * card.bounds.width : 0
         }
         progressBar.isHidden = !loading
+    }
+
+    func fullscreenChanged(_ tab: Tab, inFullscreen: Bool) {
+        card.layer?.masksToBounds = !inFullscreen
+        if !inFullscreen, tab === active, let view = tab.webView {
+            if view.superview !== card {
+                view.translatesAutoresizingMaskIntoConstraints = true
+                view.autoresizingMask = [.width, .height]
+                view.frame = card.bounds
+                card.addSubview(view, positioned: .below, relativeTo: progressBar)
+            } else {
+                view.frame = card.bounds
+            }
+        }
+        card.needsLayout = true
     }
 
     func updateChrome() {

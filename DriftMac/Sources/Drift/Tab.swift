@@ -74,37 +74,61 @@ final class Tab: NSObject {
         return w
     }
 
+    private static func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated(work) }
+        else { DispatchQueue.main.async { MainActor.assumeIsolated(work) } }
+    }
+
     private func observe(_ w: WKWebView) {
         observers = [
             w.observe(\.title, options: [.new]) { [weak self] wv, _ in
-                guard let self else { return }
-                self.title = wv.title ?? ""
-                if let u = wv.url?.absoluteString, self.owner?.isPrivate == false { Core.history.setTitle(url: u, title: self.title) }
-                self.owner?.tabChanged(self)
+                Self.onMain {
+                    guard let self else { return }
+                    self.title = wv.title ?? ""
+                    if let u = wv.url?.absoluteString, self.owner?.isPrivate == false { Core.history.setTitle(url: u, title: self.title) }
+                    self.owner?.tabChanged(self)
+                }
             },
             w.observe(\.url, options: [.new]) { [weak self] wv, _ in
-                guard let self, let u = wv.url?.absoluteString else { return }
-                if UrlUtil.host(u) != UrlUtil.host(self.url) { self.icon = Favicons.image(UrlUtil.host(u)) }
-                self.url = u
-                self.owner?.tabChanged(self)
+                Self.onMain {
+                    guard let self, let u = wv.url?.absoluteString else { return }
+                    if UrlUtil.host(u) != UrlUtil.host(self.url) { self.icon = Favicons.image(UrlUtil.host(u)) }
+                    self.url = u
+                    self.owner?.tabChanged(self)
+                }
             },
             w.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
-                guard let self else { return }
-                self.isLoading = wv.isLoading
-                self.owner?.tabChanged(self)
+                Self.onMain {
+                    guard let self else { return }
+                    self.isLoading = wv.isLoading
+                    self.owner?.tabChanged(self)
+                }
             },
             w.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
-                guard let self else { return }
-                self.progress = wv.estimatedProgress
-                self.owner?.progressChanged(self)
+                Self.onMain {
+                    guard let self else { return }
+                    self.progress = wv.estimatedProgress
+                    self.owner?.progressChanged(self)
+                }
             },
             w.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
-                guard let self else { return }
-                self.owner?.tabChanged(self)
+                Self.onMain {
+                    guard let self else { return }
+                    self.owner?.tabChanged(self)
+                }
             },
             w.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
-                guard let self else { return }
-                self.owner?.tabChanged(self)
+                Self.onMain {
+                    guard let self else { return }
+                    self.owner?.tabChanged(self)
+                }
+            },
+            w.observe(\.fullscreenState, options: [.new]) { [weak self] wv, _ in
+                let fs = wv.fullscreenState != .notInFullscreen
+                Self.onMain {
+                    guard let self else { return }
+                    self.owner?.fullscreenChanged(self, inFullscreen: fs)
+                }
             },
         ]
     }

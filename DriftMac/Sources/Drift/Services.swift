@@ -228,7 +228,22 @@ enum Favicons {
 @MainActor
 final class Downloads: NSObject, WKDownloadDelegate {
     static let shared = Downloads()
-    private var targets: [ObjectIdentifier: (file: URL, source: URL?, tab: Tab?)] = [:]
+
+    private final class Entry {
+        let download: WKDownload
+        var file: URL
+        var source: URL?
+        weak var tab: Tab?
+
+        init(download: WKDownload, file: URL, source: URL?, tab: Tab?) {
+            self.download = download
+            self.file = file
+            self.source = source
+            self.tab = tab
+        }
+    }
+
+    private var targets: [ObjectIdentifier: Entry] = [:]
     private(set) var active = 0
 
     func track(_ download: WKDownload, tab: Tab?) {
@@ -236,49 +251,93 @@ final class Downloads: NSObject, WKDownloadDelegate {
         if let tab {
             tab.downloads += 1
             tab.owner?.tabChanged(tab)
-            targets[ObjectIdentifier(download)] = (URL(fileURLWithPath: ""), download.originalRequest?.url, tab)
         }
+        targets[ObjectIdentifier(download)] = Entry(
+            download: download,
+            file: URL(fileURLWithPath: ""),
+            source: download.originalRequest?.url,
+            tab: tab
+        )
     }
 
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        var name = suggestedFilename.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        if name.trimmingCharacters(in: .whitespaces).isEmpty || name.hasPrefix(".") { name = "download" + name }
-        let file = Self.unique(dir.appendingPathComponent(name))
-        let existingTab = targets[ObjectIdentifier(download)]?.tab
-        targets[ObjectIdentifier(download)] = (file, download.originalRequest?.url, existingTab)
-        active += 1
-        Browser.toast("Downloading \(file.lastPathComponent)…")
-        completionHandler(file)
+    nonisolated func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let run: () -> Void = {
+            MainActor.assumeIsolated {
+                let fm = FileManager.default
+                let dir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                    ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+                let raw = (suggestedFilename as NSString).lastPathComponent
+                var name = raw
+                    .replacingOccurrences(of: "/", with: "-")
+                    .replacingOccurrences(of: ":", with: "-")
+                    .replacingOccurrences(of: "\0", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if name.isEmpty || name == "." || name == ".." || name.hasPrefix(".") {
+                    name = "download" + (name.hasPrefix(".") && name != "." && name != ".." ? name : "")
+                }
+
+                let file = Self.unique(dir.appendingPathComponent(name))
+                let id = ObjectIdentifier(download)
+                if let entry = self.targets[id] {
+                    entry.file = file
+                    entry.source = entry.source ?? download.originalRequest?.url
+                } else {
+                    self.targets[id] = Entry(download: download, file: file, source: download.originalRequest?.url, tab: nil)
+                }
+                self.active += 1
+                Browser.toast("Downloading \(file.lastPathComponent)…")
+                completionHandler(file)
+            }
+        }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.async(execute: run) }
     }
 
-    func downloadDidFinish(_ download: WKDownload) {
-        active = max(0, active - 1)
-        guard let t = targets.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        if let tab = t.tab {
-            tab.downloads = max(0, tab.downloads - 1)
-            tab.owner?.tabChanged(tab)
+    nonisolated func downloadDidFinish(_ download: WKDownload) {
+        let run: () -> Void = {
+            MainActor.assumeIsolated {
+                self.active = max(0, self.active - 1)
+                guard let t = self.targets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+                if let tab = t.tab {
+                    tab.downloads = max(0, tab.downloads - 1)
+                    tab.owner?.tabChanged(tab)
+                }
+                let fileURL = t.file
+                guard !fileURL.path.isEmpty, FileManager.default.fileExists(atPath: fileURL.path) else { return }
+
+                var values = URLResourceValues()
+                var q: [String: Any] = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": "Drift"]
+                if let src = t.source, let scheme = src.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    q["LSQuarantineDataURL"] = src as NSURL
+                }
+                values.quarantineProperties = q
+                var mutableFile = fileURL
+                try? mutableFile.setResourceValues(values)
+
+                DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: fileURL.path)
+                Browser.toast("Downloaded \(fileURL.lastPathComponent)", action: "Show") {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+            }
         }
-        guard !t.file.path.isEmpty else { return }
-        var values = URLResourceValues()
-        var q: [String: Any] = ["LSQuarantineType": "LSQuarantineTypeWebDownload", "LSQuarantineAgentName": "Drift"]
-        if let src = t.source { q["LSQuarantineDataURL"] = src }
-        values.quarantineProperties = q
-        var file = t.file
-        try? file.setResourceValues(values)
-        DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: t.file.path)
-        Browser.toast("Downloaded \(t.file.lastPathComponent)", action: "Show") { NSWorkspace.shared.activateFileViewerSelecting([t.file]) }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.async(execute: run) }
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        active = max(0, active - 1)
-        let entry = targets.removeValue(forKey: ObjectIdentifier(download))
-        if let tab = entry?.tab {
-            tab.downloads = max(0, tab.downloads - 1)
-            tab.owner?.tabChanged(tab)
+    nonisolated func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let run: () -> Void = {
+            MainActor.assumeIsolated {
+                self.active = max(0, self.active - 1)
+                let entry = self.targets.removeValue(forKey: ObjectIdentifier(download))
+                if let tab = entry?.tab {
+                    tab.downloads = max(0, tab.downloads - 1)
+                    tab.owner?.tabChanged(tab)
+                }
+                let name = (entry?.file.path.isEmpty == false ? entry?.file.lastPathComponent : nil) ?? "the file"
+                if (error as NSError).code != NSURLErrorCancelled { Browser.toast("Couldn't download \(name)") }
+            }
         }
-        let name = entry?.file.lastPathComponent ?? "the file"
-        if (error as NSError).code != NSURLErrorCancelled { Browser.toast("Couldn't download \(name)") }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.async(execute: run) }
     }
 
     private static func unique(_ url: URL) -> URL {
