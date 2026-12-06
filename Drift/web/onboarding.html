@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Welcome to Drift</title>
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="wallpapers.css">
+<link rel="stylesheet" href="walls.css">
+<link rel="stylesheet" href="onboarding.css">
+</head>
+<body>
+  <div class="bg">
+    <div id="bgwp" class="wp wp-aurora"><i></i><i></i><i></i><i></i><b></b></div>
+    <canvas id="fx"></canvas>
+    <div class="grain"></div>
+  </div>
+
+  <header class="titlebar" id="titlebar">
+    <div class="brand"><img class="brand-logo" src="logo.png" alt=""><span class="dot"></span>Drift</div>
+    <div class="wc">
+      <button id="wmin" title="Minimise"><svg width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+      <button id="wclose" title="Close"><svg width="10" height="10"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor"/></svg></button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <!-- 0 · Welcome -->
+    <section class="step" data-step="0">
+      <div class="orb-wrap">
+        <div class="orb"><div class="orb-core"></div></div>
+        <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
+        <img class="orb-logo" src="logo.png" alt="">
+      </div>
+      <h1 class="word" id="word">Drift</h1>
+      <p class="lead reveal" style="--d:1.5s">A small, fast, quiet browser for Windows.</p>
+      <p class="sub reveal" style="--d:1.7s">No ads. No trackers. No account. Nothing sent anywhere.</p>
+      <button class="btn primary big reveal" style="--d:2s" data-next>Let's set it up <span class="arrow">→</span></button>
+    </section>
+
+    <!-- 1 · Name -->
+    <section class="step" data-step="1">
+      <p class="kicker">Hello</p>
+      <h2>What should Drift call you?</h2>
+      <p class="hint">It's only used to greet you on the new tab page. It stays on this PC.</p>
+      <div class="name-field">
+        <input type="text" id="name" maxlength="40" placeholder="Your name" spellcheck="false" autocomplete="off">
+        <div class="underline"></div>
+      </div>
+      <p class="wave" id="wave">&nbsp;</p>
+    </section>
+
+    <!-- 2 · Look -->
+    <section class="step" data-step="2">
+      <p class="kicker">Make it yours</p>
+      <h2>Pick a look</h2>
+      <div class="look">
+        <div class="themes" id="themes">
+          <button class="theme on" data-theme="dark"><div class="mini dark"></div><span>Dark</span></button>
+          <button class="theme" data-theme="light"><div class="mini light"></div><span>Light</span></button>
+          <button class="theme" data-theme="system"><div class="mini system"></div><span>Match Windows</span></button>
+          <p class="mini-label">Tabs</p>
+          <div class="seg" id="tabseg">
+            <button class="on" data-tabs="side">Down the side</button>
+            <button data-tabs="top">Across the top</button>
+          </div>
+        </div>
+        <div class="pv-slot" data-mode="page"></div>
+      </div>
+      <p class="label">Accent colour</p>
+      <div class="swatches" id="swatches"></div>
+    </section>
+
+    <!-- 3 · Wallpaper -->
+    <section class="step" data-step="3">
+      <p class="kicker">Every new tab</p>
+      <h2>Choose a living wallpaper</h2>
+      <p class="hint">They move slowly, like light through water. Never an ad, never a news feed.</p>
+      <div class="split">
+        <div>
+          <div class="walls" id="walls"></div>
+          <button class="btn ghost" id="ownwall">Or use my own picture…</button>
+        </div>
+        <div class="pv-slot" data-mode="newtab"></div>
+      </div>
+    </section>
+
+    <!-- 4 · Search -->
+    <section class="step" data-step="4">
+      <p class="kicker">Search</p>
+      <h2>Where should searches go?</h2>
+      <p class="hint">You can switch any time. The private ones don't build a profile of you.</p>
+      <div class="split">
+        <div class="engines" id="engines"></div>
+        <div class="pv-slot" data-mode="search"></div>
+      </div>
+      <label class="sugg-toggle">
+        <span class="switch"><input type="checkbox" id="suggon" checked><span></span></span>
+        Show suggestions as I type <small>(what you type goes to the engine you picked)</small>
+      </label>
+    </section>
+
+    <!-- 5 · Privacy -->
+    <section class="step" data-step="5">
+      <p class="kicker">Private by default</p>
+      <h2>Your privacy, your rules</h2>
+      <div class="privacy">
+        <div class="toggles" id="toggles"></div>
+        <div class="sleep-card">
+          <div class="sleep-art"><span class="z z1">z</span><span class="z z2">z</span><span class="z z3">Z</span><div class="moon"></div></div>
+          <h3>Tabs that nap</h3>
+          <p>Like recent apps on a phone: a tab you leave alone saves exactly where you were, even half-typed forms, then gives its memory back. Click it and it wakes right there.</p>
+          <input type="range" id="sleep" min="1" max="30" value="3">
+          <div class="sleep-label">Nap after <b id="sleepv">3 minutes</b></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 · Import -->
+    <section class="step" data-step="6">
+      <p class="kicker">Moving in</p>
+      <h2>Bring your stuff along</h2>
+      <div class="import">
+        <div class="card">
+          <div class="card-icon">★</div>
+          <h3>Bookmarks</h3>
+          <p id="bmhint">Pick the browsers to copy bookmarks from. Nothing in them is changed.</p>
+          <div class="browsers" id="browsers"></div>
+          <div class="row">
+            <button class="btn primary" id="bmgo">Import bookmarks</button>
+            <button class="btn ghost" id="bmhtml">From a file…</button>
+          </div>
+          <div class="done" id="bmdone"></div>
+        </div>
+        <div class="card">
+          <div class="card-icon">🔑</div>
+          <h3>Passwords</h3>
+          <p>Browsers lock their saved passwords so other apps can't read them. The safe way across:</p>
+          <ol class="howto">
+            <li>In Chrome or Edge open <code>Settings › Passwords</code> (or <code>chrome://password-manager/settings</code>) and choose <b>Export passwords</b>.</li>
+            <li>Pick that CSV file here. Drift encrypts each password with your Windows account.</li>
+            <li>Let Drift delete the CSV, because it holds every password in plain text.</li>
+          </ol>
+          <div class="row"><button class="btn primary" id="pwgo">Choose the CSV…</button></div>
+          <div class="done" id="pwdone"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7 · Done -->
+    <section class="step" data-step="7">
+      <div class="check">
+        <svg viewBox="0 0 120 120"><circle class="c-ring" cx="60" cy="60" r="52"/><path class="c-tick" d="M38 62 l15 15 l30 -32"/></svg>
+      </div>
+      <h1 class="final" id="final">You're all set</h1>
+      <p class="lead">Here's your Drift, and a few shortcuts to start with.</p>
+      <div class="pv-slot small" data-mode="newtab"></div>
+      <div class="keys">
+        <div><kbd>Ctrl</kbd><kbd>T</kbd><span>New tab</span></div>
+        <div><kbd>Ctrl</kbd><kbd>L</kbd><span>Address & commands</span></div>
+        <div><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>A</kbd><span>All tabs</span></div>
+        <div><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd><span>Split view</span></div>
+        <div><kbd>F9</kbd><span>Reading mode</span></div>
+        <div><kbd>Ctrl</kbd><kbd>\</kbd><span>Fold sidebar</span></div>
+      </div>
+      <button class="btn primary big" id="launch">Open Drift <span class="arrow">→</span></button>
+    </section>
+  </main>
+
+  <footer class="nav" id="nav">
+    <button class="btn ghost" id="back">Back</button>
+    <div class="progress" id="progress"></div>
+    <button class="btn primary" id="next">Continue</button>
+  </footer>
+
+  <script src="bridge.js"></script>
+  <script src="walls.js"></script>
+  <script src="onboarding.js"></script>
+</body>
+</html>

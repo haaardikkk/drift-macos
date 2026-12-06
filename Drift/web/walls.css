@@ -1,0 +1,18 @@
+/* Wallpaper layers and the wallpaper picker, shared by the new tab, setup and settings. */
+.mesh { position: absolute; inset: -12%; background-size: 120% 120%; animation: meshDrift 28s ease-in-out infinite alternate;
+  transform: translate(calc(var(--mx, 0) * 18px), calc(var(--my, 0) * 18px)); transition: transform .8s cubic-bezier(.2, .8, .2, 1); }
+@keyframes meshDrift { 0% { background-position: 0% 0%; } 50% { background-position: 100% 40%; } 100% { background-position: 30% 100%; } }
+@media (prefers-reduced-motion: reduce) { .mesh { animation: none; } }
+
+.wtabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(127, 127, 140, .16); margin-bottom: 12px; }
+.wtabs button { font: 600 12.5px/1 var(--font, "Segoe UI", sans-serif); color: inherit; opacity: .7; padding: 8px 12px; border-radius: 9px; border: 0; background: none; cursor: pointer; transition: all .2s; }
+.wtabs button.on { opacity: 1; background: var(--accent, #8b5cf6); color: #fff; }
+.wgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.wcell { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; font: 500 12px var(--font, "Segoe UI", sans-serif); }
+.wsw { position: relative; height: 62px; border-radius: 12px; overflow: hidden; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .2s, transform .25s cubic-bezier(.34, 1.56, .64, 1); box-shadow: inset 0 0 0 1px rgba(127, 127, 140, .25); }
+.wsw .mesh { animation: none; inset: 0; }
+.wcell:hover .wsw { transform: translateY(-2px) scale(1.03); }
+.wcell.on .wsw { outline-color: var(--accent, #8b5cf6); }
+.wcell span { opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wcell.up .wsw { display: grid; place-items: center; background: rgba(127, 127, 140, .14); border: 2px dashed rgba(127, 127, 140, .45); box-shadow: none; }
+.wcell.up b { font-size: 26px; font-weight: 300; opacity: .7; }

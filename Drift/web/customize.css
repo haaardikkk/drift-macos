@@ -1,0 +1,91 @@
+/* "Make it yours" panel (customize.js). Works on the dark glass of the new tab page and in Settings. */
+.lk { --lk-line: color-mix(in srgb, currentColor 16%, transparent); --lk-soft: color-mix(in srgb, currentColor 7%, transparent); }
+.lk-head strong { display: block; font-size: 16px; font-weight: 700; }
+.lk-head small { display: block; font-size: 12.5px; opacity: .65; margin-top: 2px; }
+
+.lk-presets { display: flex; gap: 10px; margin: 16px 0 18px; flex-wrap: wrap; }
+.lk-sw {
+  position: relative; width: 26px; height: 26px; border-radius: 50%; background: var(--c);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); transition: transform .3s var(--spring);
+}
+.lk-sw:hover { transform: scale(1.15); }
+.lk-sw.on::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid currentColor; opacity: .85; animation: lkRing .35s var(--spring); }
+@keyframes lkRing { from { transform: scale(.6); opacity: 0; } }
+.lk-none { background: conic-gradient(from 45deg, #8b5cf6, #22d3ee, #34d399, #f472b6, #8b5cf6); }
+.lk-none::before { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: rgba(20,20,28,.85); }
+
+.lk-grid { display: grid; grid-template-columns: 200px 1fr; gap: 22px; align-items: start; }
+.lk-wheel {
+  position: relative; width: 200px; height: 200px; border-radius: 50%; cursor: crosshair; touch-action: none;
+  background:
+    radial-gradient(circle closest-side, #fff, rgba(255,255,255,0) 100%),
+    conic-gradient(from 90deg, #f00, #ff0 60deg, #0f0 120deg, #0ff 180deg, #00f 240deg, #f0f 300deg, #f00 360deg);
+  box-shadow: 0 10px 30px -12px rgba(0,0,0,.6);
+}
+/* darkens with the brightness slider, so the wheel shows the colours you'd actually get */
+.lk-wheel::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #000; opacity: var(--dim, .28); pointer-events: none; transition: opacity .15s; }
+.lk-knobs { position: absolute; inset: 0; z-index: 2; }
+.lk-knob {
+  position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--c);
+  border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.45); cursor: grab; transition: width .2s var(--spring), height .2s var(--spring), margin .2s var(--spring);
+}
+.lk-knob.on { width: 26px; height: 26px; margin: -13px 0 0 -13px; border-width: 3px; }
+
+.lk-bright { margin-top: 16px; background: linear-gradient(to right, #000, var(--top, #fff)) !important; height: 8px !important; }
+.lk-bright:disabled { opacity: .35; }
+.lk-under { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 12px; }
+.lk-count { opacity: .7; }
+.lk-gap { flex: 1; }
+.lk-link { color: var(--accent); font-size: 12px; font-weight: 600; padding: 2px 4px; }
+.lk-mini { width: 24px; height: 24px; border-radius: 7px; background: var(--lk-soft); box-shadow: inset 0 0 0 1px var(--lk-line); font-size: 15px; line-height: 1; }
+.lk-mini:hover:not(:disabled) { background: var(--lk-line); }
+.lk-mini:disabled { opacity: .35; cursor: default; }
+
+.lk-fields { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }
+.lk-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; font-weight: 600; }
+.lk-field > span { width: 100%; }
+.lk-field input[type=range] { flex: 1; min-width: 90px; }
+.lk-select { padding: 5px 8px !important; border-radius: 9px !important; font-size: 12.5px; color: inherit; background: var(--lk-soft) !important; border: 1px solid var(--lk-line) !important; }
+.lk-select option { color: #111; }
+.lk-dialrow { display: flex; align-items: center; gap: 10px; }
+.lk-dial {
+  position: relative; width: 36px; height: 36px; border-radius: 50%; cursor: grab; touch-action: none;
+  background: var(--lk-soft); box-shadow: inset 0 0 0 1px var(--lk-line);
+}
+.lk-dial i {
+  position: absolute; left: 50%; top: 50%; width: 3px; height: 13px; margin: -13px 0 0 -1.5px; border-radius: 2px;
+  background: var(--accent); transform-origin: 50% 100%; transform: rotate(var(--a, 135deg)); transition: transform .12s;
+}
+.lk-deg { font-size: 12.5px; opacity: .75; font-weight: 500; }
+
+.lk-label { margin: 22px 0 10px; font-size: 13px; opacity: .8; }
+.lk-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lk-card {
+  text-align: left; padding: 10px; border-radius: 16px; background: var(--lk-soft); box-shadow: inset 0 0 0 1px var(--lk-line);
+  transition: box-shadow .25s, transform .25s var(--spring);
+}
+.lk-card:hover { transform: translateY(-2px); }
+.lk-card.on { box-shadow: inset 0 0 0 2px var(--accent); }
+.lk-mini-win { position: relative; height: 70px; border-radius: 10px; background: color-mix(in srgb, currentColor 9%, transparent); overflow: hidden; }
+.lk-mini-win b { position: absolute; border-radius: 6px; background: rgba(0,0,0,.55); }
+.lk-mini-win i { position: absolute; height: 5px; border-radius: 3px; background: color-mix(in srgb, currentColor 35%, transparent); }
+.lk-mini-win.side b { left: 34%; top: 8px; right: 8px; bottom: 8px; }
+.lk-mini-win.side i { left: 8px; width: 22%; }
+.lk-mini-win.side i:nth-child(1) { top: 12px; } .lk-mini-win.side i:nth-child(2) { top: 22px; } .lk-mini-win.side i:nth-child(3) { top: 32px; }
+.lk-cards.right .lk-mini-win.side b { left: 8px; right: 34%; }
+.lk-cards.right .lk-mini-win.side i { left: auto; right: 8px; }
+.lk-mini-win.top b { left: 8px; right: 8px; top: 20px; bottom: 8px; }
+.lk-mini-win.top i { top: 8px; width: 27%; }
+.lk-mini-win.top i:nth-child(1) { left: 8px; } .lk-mini-win.top i:nth-child(2) { left: 37%; } .lk-mini-win.top i:nth-child(3) { left: 66%; }
+.lk-card.on .lk-mini-win i:nth-child(2) { background: var(--accent); }
+.lk-card-txt { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.lk-card-txt strong { display: block; font-size: 13px; }
+.lk-card-txt small { display: block; font-size: 11.5px; opacity: .65; }
+.lk-radio { width: 16px; height: 16px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 2px var(--lk-line); transition: box-shadow .25s var(--spring); }
+.lk-card.on .lk-radio { box-shadow: inset 0 0 0 5px var(--accent); background: #fff; }
+
+.lk-row { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; font-size: 13px; transition: opacity .2s; }
+.lk-row.off { opacity: .4; pointer-events: none; }
+.lk-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--lk-soft); box-shadow: inset 0 0 0 1px var(--lk-line); }
+.lk-seg button { padding: 4px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; opacity: .7; transition: all .25s var(--spring); }
+.lk-seg button.on { background: var(--accent); color: #fff; opacity: 1; }

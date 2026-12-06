@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Not secure</title>
+<link rel="stylesheet" href="ui.css">
+<style>
+  body { display: grid; place-items: center; min-height: 100vh; }
+  .card { max-width: 520px; padding: 40px; text-align: center; animation: fadeUp .6s var(--ease); }
+  .shield { width: 84px; height: 84px; margin: 0 auto 22px; border-radius: 26px; display: grid; place-items: center; font-size: 38px;
+    background: color-mix(in srgb, #f59e0b 22%, transparent); animation: wobble 2.4s ease-in-out infinite; }
+  @keyframes wobble { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+  h1 { font-size: 28px; margin: 0 0 10px; }
+  p { color: var(--dim); }
+  code { background: var(--panel2); padding: 2px 8px; border-radius: 6px; word-break: break-all; }
+  .row { display: flex; gap: 10px; justify-content: center; margin-top: 26px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="shield">⚠</div>
+    <h1>This site has no secure version</h1>
+    <p><code id="host"></code> doesn't support HTTPS. If you continue, the pages you see and anything you type can be read or changed on the way.</p>
+    <div class="row">
+      <button class="btn primary" id="back">Go back</button>
+      <button class="btn ghost" id="go">Continue anyway</button>
+    </div>
+  </div>
+  <script src="bridge.js"></script>
+  <script src="https-fail.js"></script>
+</body>
+</html>

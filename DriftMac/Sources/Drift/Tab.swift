@@ -1,0 +1,159 @@
+import AppKit
+import WebKit
+
+/// One tab. Its web view can be put to sleep (freed) and woken again where it was.
+@MainActor
+final class Tab: NSObject {
+    let id = UUID().uuidString
+    var url: String
+    var title: String
+    var icon: NSImage?
+    private(set) var webView: WKWebView?
+    weak var owner: BrowserWindow?
+    var lastActive = Date()
+    var sleptAt: Date?
+    var downloads = 0
+    var uploads = 0
+    var isLoading = false
+    var progress = 0.0
+    /// The one drift:// page the app itself asked this tab to open (websites can't open Drift's pages).
+    var pendingInternal: String?
+    /// The http:// address Drift upgraded to https, to explain if the secure version fails.
+    var httpsUpgradeFrom: String?
+    private var savedState: Any?
+    private var observers: [NSKeyValueObservation] = []
+
+    var isAsleep: Bool { webView == nil }
+    var isTransferring: Bool { downloads > 0 || uploads > 0 }
+    var isInternal: Bool { url.hasPrefix(InternalScheme.origin) }
+    var host: String? { isInternal ? nil : UrlUtil.host(url) }
+    var canGoBack: Bool { webView?.canGoBack ?? false }
+    var canGoForward: Bool { webView?.canGoForward ?? false }
+
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if url.hasPrefix(InternalScheme.url("newtab.html")) || url.isEmpty { return "New tab" }
+        if url.hasPrefix(InternalScheme.url("settings.html")) { return "Settings" }
+        return UrlUtil.pretty(url)
+    }
+
+    init(url: String, title: String = "", owner: BrowserWindow) {
+        self.url = url
+        self.title = title
+        self.owner = owner
+        self.icon = Favicons.image(UrlUtil.host(url))
+        super.init()
+    }
+
+    /// The web view, created (woken) when needed. With a configuration from WebKit (a page opening a window)
+    /// the view must use it and must not load anything itself.
+    @discardableResult
+    func wake(configuration: WKWebViewConfiguration? = nil) -> WKWebView {
+        if let webView { return webView }
+        guard let owner else { fatalError("tab without a window") }
+        sleptAt = nil
+        let w = WKWebView(frame: .zero, configuration: configuration ?? owner.makeConfiguration())
+        w.navigationDelegate = owner
+        w.uiDelegate = owner
+        w.allowsBackForwardNavigationGestures = true
+        w.allowsMagnification = true
+        if #available(macOS 13.3, *) { w.isInspectable = true }
+        w.underPageBackgroundColor = .windowBackgroundColor
+        webView = w
+        observe(w)
+        if configuration == nil {
+            if let s = savedState {
+                if isInternal { pendingInternal = url }
+                w.interactionState = s
+                savedState = nil
+            } else if !url.isEmpty {
+                load(url)
+            }
+        }
+        if let host { w.pageZoom = Core.sites.get(host).zoom }
+        return w
+    }
+
+    private func observe(_ w: WKWebView) {
+        observers = [
+            w.observe(\.title, options: [.new]) { [weak self] wv, _ in
+                guard let self else { return }
+                self.title = wv.title ?? ""
+                if let u = wv.url?.absoluteString, self.owner?.isPrivate == false { Core.history.setTitle(url: u, title: self.title) }
+                self.owner?.tabChanged(self)
+            },
+            w.observe(\.url, options: [.new]) { [weak self] wv, _ in
+                guard let self, let u = wv.url?.absoluteString else { return }
+                if UrlUtil.host(u) != UrlUtil.host(self.url) { self.icon = Favicons.image(UrlUtil.host(u)) }
+                self.url = u
+                self.owner?.tabChanged(self)
+            },
+            w.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
+                guard let self else { return }
+                self.isLoading = wv.isLoading
+                self.owner?.tabChanged(self)
+            },
+            w.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
+                guard let self else { return }
+                self.progress = wv.estimatedProgress
+                self.owner?.progressChanged(self)
+            },
+            w.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
+                guard let self else { return }
+                self.owner?.tabChanged(self)
+            },
+            w.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                guard let self else { return }
+                self.owner?.tabChanged(self)
+            },
+        ]
+    }
+
+    func load(_ address: String) {
+        guard let u = URL(string: address) else { return }
+        if u.scheme == InternalScheme.scheme { pendingInternal = u.absoluteString }
+        url = address
+        if let w = webView {
+            if u.isFileURL { w.loadFileURL(u, allowingReadAccessTo: u.deletingLastPathComponent()) } else { w.load(URLRequest(url: u)) }
+        } else {
+            wake()
+        }
+    }
+
+    /// Frees the page's memory and keeps where it was (history, scroll) to come back to.
+    func sleep() {
+        guard let w = webView else { return }
+        savedState = w.interactionState
+        observers.removeAll()
+        w.stopLoading()
+        w.navigationDelegate = nil
+        w.uiDelegate = nil
+        w.removeFromSuperview()
+        webView = nil
+        sleptAt = Date()
+        downloads = 0
+        uploads = 0
+        isLoading = false
+        owner?.tabChanged(self)
+    }
+
+    /// Closes for good.
+    func close() {
+        observers.removeAll()
+        downloads = 0
+        uploads = 0
+        if let w = webView {
+            w.stopLoading()
+            w.navigationDelegate = nil
+            w.uiDelegate = nil
+            w.removeFromSuperview()
+        }
+        webView = nil
+    }
+
+    /// Whether the page is playing sound or video right now (such tabs never nap).
+    func isPlaying(_ done: @escaping (Bool) -> Void) {
+        guard let w = webView else { return done(false) }
+        w.requestMediaPlaybackState { state in done(state == .playing) }
+    }
+}

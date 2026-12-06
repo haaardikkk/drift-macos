@@ -1,0 +1,40 @@
+name: Build Drift for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'DriftMac/**'
+      - 'Drift/web/**'
+      - 'Drift/Assets/logo.png'
+      - 'Drift/Drift.csproj'
+      - '.github/workflows/mac-build.yml'
+
+jobs:
+  build-mac:
+    runs-on: macos-26
+
+    steps:
+      - name: Checkout macOS source
+        uses: actions/checkout@v4
+
+      - name: Check Xcode and Swift version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build Drift.app and .dmg
+        run: bash DriftMac/build-mac.sh
+
+      - name: Verify universal binary, signature, and dmg
+        run: |
+          codesign --verify --deep --strict DriftMac/build/Drift.app
+          lipo -info DriftMac/build/Drift.app/Contents/MacOS/Drift
+          hdiutil verify Drift-*-mac.dmg
+
+      - name: Upload Drift.dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: Drift-macOS-dmg
+          path: Drift-*-mac.dmg

@@ -1,0 +1,32 @@
+Drift for Mac: build it with Claude
+====================================
+
+Thanks for helping! This folder has everything needed to build Drift (a web browser) on a Mac.
+It takes about 10 minutes.
+
+You need
+  - A Mac on macOS 13 or later
+  - Xcode (free in the App Store). Open it once after installing so it finishes setting up.
+    Xcode 26 is best: it gives Drift the new Liquid Glass look on macOS 26.
+  - Claude Code (claude.ai/code, or the Claude desktop app's Code tab)
+
+Steps
+  1. Unzip Drift-macOS.zip somewhere easy, like your Desktop.
+  2. Open the unzipped "Drift-macOS" folder in Claude Code.
+  3. Tell Claude:
+
+       Build, install and test Drift following CLAUDE.md, then make the zip to send back.
+
+     Claude reads CLAUDE.md in this folder, builds the app, fixes anything that doesn't compile,
+     installs Drift in Applications, and walks you through a quick test.
+  4. When it's done, this folder has Drift-<version>-mac.dmg and Drift-mac-result.zip.
+     Send Drift-mac-result.zip back to Hardik.
+
+No Claude? Open Terminal in this folder and run:
+
+     INSTALL=1 bash DriftMac/build-mac.sh 2>&1 | tee build.log
+
+  The .dmg appears in this folder. If it fails, send build.log.
+
+The first time Drift opens, macOS may say it can't check the app (it isn't signed with a paid Apple
+Developer ID). Go to System Settings → Privacy & Security and click "Open Anyway". Only once.
