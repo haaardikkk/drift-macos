@@ -803,7 +803,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     func napIdleTabs() {
         let limit = TimeInterval(max(1, Core.settings.sleepMinutes) * 60)
         for t in tabs where t !== active && !t.isAsleep && Date().timeIntervalSince(t.lastActive) > limit {
-            if Self.keepAwake(t) { continue }
+            if t.isScreenSharing || Self.keepAwake(t) { continue }
             if Core.settings.keepActiveTransfersAwake && t.isTransferring { continue }
             t.isPlaying { [weak self, weak t] playing in
                 guard let self, let t, !playing, t !== self.active else { return }
@@ -817,7 +817,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         let hours = Core.settings.closeUnusedHours
         guard hours > 0, !isPrivate else { return }
         let limit = TimeInterval(hours * 3600)
-        let old = tabs.filter { $0 !== active && Date().timeIntervalSince($0.lastActive) > limit && !Self.keepAwake($0) && !(Core.settings.keepActiveTransfersAwake && $0.isTransferring) }
+        let old = tabs.filter { $0 !== active && Date().timeIntervalSince($0.lastActive) > limit && !$0.isScreenSharing && !Self.keepAwake($0) && !(Core.settings.keepActiveTransfersAwake && $0.isTransferring) }
         for t in old { closeTab(t) }
         if !old.isEmpty {
             toast("Closed \(old.count) tab\(old.count == 1 ? "" : "s") you hadn't used in a while")
@@ -887,7 +887,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { Downloads.shared.track(download, tab: tab(for: webView)) }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        tab(for: webView)?.uploads = 0
+        if let t = tab(for: webView) {
+            t.uploads = 0
+            t.isScreenSharing = false
+        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -937,7 +940,13 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab = tab(for: webView) else { return }
-        if tab === active { webView.reload() } else { tab.sleep() }
+        tab.isScreenSharing = false
+        if tab === active {
+            toast("This page was reloaded after a media/engine reset")
+            webView.reload()
+        } else {
+            tab.sleep()
+        }
     }
 
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

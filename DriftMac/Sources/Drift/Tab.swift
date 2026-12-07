@@ -35,6 +35,7 @@ final class Tab: NSObject {
     var sleptAt: Date?
     var downloads = 0
     var uploads = 0
+    var isScreenSharing = false
     var isLoading = false
     var progress = 0.0
     /// The one drift:// page the app itself asked this tab to open (websites can't open Drift's pages).
@@ -186,6 +187,7 @@ final class Tab: NSObject {
         sleptAt = Date()
         downloads = 0
         uploads = 0
+        isScreenSharing = false
         isLoading = false
         owner?.tabChanged(self)
     }
@@ -195,6 +197,7 @@ final class Tab: NSObject {
         observers.removeAll()
         downloads = 0
         uploads = 0
+        isScreenSharing = false
         if let w = webView {
             w.stopLoading()
             w.navigationDelegate = nil

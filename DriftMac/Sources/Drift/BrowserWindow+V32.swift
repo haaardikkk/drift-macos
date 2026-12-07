@@ -452,6 +452,10 @@ extension BrowserWindow {
             postInspect(["type": "network", "entry": m["entry"] ?? [String: Any]()])
         case "login-form":
             updateV32Chrome()
+        case "screen-share-starting":
+            tab.isScreenSharing = true
+        case "screen-share":
+            tab.isScreenSharing = (m["active"] as? Bool) ?? false
         case "pw-capture":
             offerSavePassword(source: source, user: (m["u"] as? String) ?? "", pass: (m["p"] as? String) ?? "")
         case "login-focus":

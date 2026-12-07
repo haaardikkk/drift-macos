@@ -767,6 +767,35 @@
     };
   }
 
+  // ───────────── screen share tracking (avoids capture/sleep conflicts during calls) ─────────────
+  if (navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function') {
+    const origDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    let shares = 0;
+    const bumpShare = (d) => {
+      const prev = shares > 0;
+      shares = Math.max(0, shares + d);
+      if ((shares > 0) !== prev) post({ type: 'screen-share', active: shares > 0 });
+    };
+    navigator.mediaDevices.getDisplayMedia = function () {
+      post({ type: 'screen-share-starting' });
+      return origDisplayMedia.apply(this, arguments).then((stream) => {
+        const tracks = stream && typeof stream.getTracks === 'function' ? stream.getTracks() : [];
+        if (tracks.length) {
+          bumpShare(1);
+          let alive = tracks.length;
+          const onDone = () => { if (--alive === 0) bumpShare(-1); };
+          tracks.forEach((tr) => tr.addEventListener('ended', onDone, { once: true }));
+        } else {
+          post({ type: 'screen-share', active: false });
+        }
+        return stream;
+      }, (err) => {
+        post({ type: 'screen-share', active: false });
+        throw err;
+      });
+    };
+  }
+
   // ───────────── peek: Shift+click a link ─────────────
   document.addEventListener('click', (e) => {
     if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.button !== 0) return;

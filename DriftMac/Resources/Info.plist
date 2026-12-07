@@ -36,6 +36,10 @@
     <string>A website you're on wants to use your camera.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>A website you're on wants to use your microphone.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>A website you're on wants to share or capture your screen.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Websites and calls (WebRTC) use the local network for media connections.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>A website you're on wants to know your location.</string>
     <key>NSLocationUsageDescription</key>
