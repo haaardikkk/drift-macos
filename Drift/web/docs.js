@@ -8,15 +8,16 @@
       ['Ctrl+T', 'New tab'], ['Ctrl+W', 'Close tab'], ['Ctrl+Shift+T', 'Reopen the last closed tab'],
       ['Ctrl+Tab', 'Next tab'], ['Ctrl+Shift+Tab', 'Previous tab'], ['Ctrl+1 … 8', 'Go to tab 1 to 8'], ['Ctrl+9', 'Go to the last tab'],
       ['Ctrl+Shift+A', 'See all tabs'], ['Ctrl+Shift+G', 'Put this tab in a group'], ['Ctrl+Shift+L', 'Tabs on the side or on top'],
-      ['Ctrl+\\', 'Fold or unfold the sidebar'],
+      ['Ctrl+\\', 'Fold or unfold the sidebar'], ['Drag edge', 'Resize the vertical sidebar (double-click to reset)'],
     ]],
     ['Windows & spaces', [
-      ['Ctrl+Shift+N', 'New private window'], ['Ctrl+Alt+1 … 9', 'Switch to space 1 to 9'], ['Ctrl+Alt+N', 'Split view'],
+      ['Ctrl+Shift+N', 'New private window'], ['Ctrl+Alt+1 … 9', 'Switch to space 1 to 9'], ['Ctrl+Alt+N', 'Split view'], ['F11', 'Enter or exit fullscreen'],
     ]],
     ['Pages', [
       ['Ctrl+L', 'Address and command bar'], ['Ctrl+K', 'Address and command bar'], ['Ctrl+R', 'Reload'], ['F5', 'Reload'],
-      ['Alt+←', 'Back'], ['Alt+→', 'Forward'], ['Ctrl+D', 'Bookmark this page'], ['Ctrl++', 'Zoom in'], ['Ctrl+−', 'Zoom out'], ['Ctrl+0', 'Reset zoom'],
-      ['Ctrl+P', 'Print'], ['F9', 'Reading mode'], ['F12', 'Developer tools'],
+      ['Alt+←', 'Back'], ['Alt+→', 'Forward'], ['Ctrl+D', 'Bookmark this page'], ['Ctrl+J', 'Downloads pop-up & manager'],
+      ['Ctrl++', 'Zoom in'], ['Ctrl+−', 'Zoom out'], ['Ctrl+0', 'Reset zoom'],
+      ['Ctrl+P', 'Print'], ['F9', 'Reading mode'], ['F12 / Ctrl+Shift+I', 'Custom inspect drawer'],
     ]],
     ['Tools', [
       ['Ctrl+Shift+P', 'Float the video'], ['Ctrl+Shift+S', 'Capture the whole page'], ['Ctrl+Shift+H', 'Hide something on this page'],
@@ -32,39 +33,38 @@
       title: 'Getting started',
       pages: [
         {
-          id: 'welcome', title: 'Welcome to Drift', summary: 'What Drift is and what it needs to run.',
+          id: 'welcome', title: 'Welcome to Drift', summary: 'What Drift 3.2 is and what it needs on Windows and macOS.',
           body: `
-<p>Drift is a small, quiet web browser for Windows. It blocks ads and trackers out of the box, lets tabs you aren't using nap to save memory, keeps your passwords encrypted on your own PC, and has no account and no telemetry.</p>
-<p>Under the hood Drift uses Microsoft's WebView2 engine (the same Chromium engine as Microsoft Edge), so every website that works in Chrome or Edge works in Drift.</p>
+<p>Drift 3.2 is a small, quiet web browser for <b>Windows</b> and <b>macOS</b>. It blocks ads and trackers out of the box, lets idle tabs nap to save memory, includes a boosted download manager, custom inspect drawer, New Tab notepad and clock, standalone web apps, Widevine DRM playback, and keeps your passwords encrypted locally with zero account and zero telemetry.</p>
+<p>On Windows, Drift uses Microsoft's WebView2 engine; on macOS, it pairs Apple's WebKit engine with a native Swift &amp; Liquid Glass interface.</p>
 <h3>What you need</h3>
 <ul>
-  <li>Windows 10 (version 1809 or later) or Windows 11, 64-bit.</li>
-  <li>The Microsoft Edge WebView2 Runtime. It is already part of Windows 11 and most Windows 10 PCs; if it is missing, the installer tells you.</li>
-  <li>About 60 MB of disk space.</li>
+  <li><b>Windows:</b> Windows 10 (version 19041 or later) or Windows 11 (64-bit). Available via <b>DriftSetup.exe</b> or the <b>Microsoft Store</b>.</li>
+  <li><b>macOS:</b> macOS 13 Ventura or newer (Universal build for Apple Silicon M-series and Intel Macs) via <b>Drift-3.2.0-mac.dmg</b>.</li>
 </ul>
 <h3>Your first five minutes</h3>
 <ol>
-  <li>Run <b>DriftSetup.exe</b>. It installs for your Windows account only, so it never asks for an administrator password.</li>
-  <li>Setup walks you through your name, theme, wallpaper, search engine and privacy choices, and offers to bring over your bookmarks and passwords.</li>
-  <li>Press ${k('Ctrl+L')} and start typing: an address, a search, or a command such as <i>settings</i>.</li>
+  <li>Install Drift from <b>DriftSetup.exe</b>, the <b>Microsoft Store</b>, or <b>Drift-3.2.0-mac.dmg</b>.</li>
+  <li>The Obsidian &amp; Ember setup wizard walks you through your name, theme, wallpaper, search engine and privacy choices, and offers to import your bookmarks and passwords.</li>
+  <li>Press ${k('Ctrl+L')} (or ${k('⌘+L')} on Mac) to navigate, or drag the vertical sidebar edge anytime to resize your sidebar.</li>
 </ol>
-<div class="note">Everything Drift keeps (settings, bookmarks, history, passwords, open tabs) stays in <code>%LocalAppData%\\Drift</code> on this PC. Nothing is uploaded.</div>`,
+<div class="note">Everything Drift keeps stays locally on your own computer: <code>%LocalAppData%\\Drift</code> on Windows (and encrypted in CryptoKit + Keychain on Mac). Nothing is uploaded.</div>`,
         },
         {
-          id: 'install', title: 'Install, update and uninstall', summary: 'Installing per user, the SmartScreen prompt, updating and removing Drift.',
+          id: 'install', title: 'Install, update and uninstall', summary: 'Windows installer, Microsoft Store, macOS DMG and updates.',
           body: `
-<h3>Installing</h3>
-<p>Download <b>DriftSetup.exe</b> and run it. Drift installs to <code>%LocalAppData%\\Programs\\Drift</code> and adds itself to the Start menu (and, if you choose, the desktop).</p>
-<div class="note"><b>"Windows protected your PC"?</b> New programs from independent developers are shown this SmartScreen message until enough people have downloaded them. Click <b>More info</b>, then <b>Run anyway</b>. You can check the file is genuine by comparing its SHA-256 fingerprint with the one on the download page:<br><code>Get-FileHash .\\DriftSetup.exe</code></div>
-<h3>Updating</h3>
-<p>From version 1.2, Drift updates itself. Every few hours it asks driftbrowser.github.io for the latest version number. When there's a new one, it downloads the installer in the background, checks its SHA-256 fingerprint, and installs it the next time you close Drift. Your data, tabs and passwords stay as they are.</p>
+<h3>Installing on Windows</h3>
 <ul>
-  <li>Can't wait? <b>Settings → About Drift → Restart to update</b> installs it straight away and reopens your tabs.</li>
-  <li>Prefer to choose? Turn off <b>Download and install updates automatically</b> (or even <b>Check for updates automatically</b>) in <b>Settings → General → Updates</b>, and use <b>Check now</b> when you like.</li>
-  <li>On version 1.0? Download the newest installer once and run it. From then on, updates come by themselves.</li>
+  <li><b>Microsoft Store:</b> Install directly from the <a href="https://apps.microsoft.com/detail/9p3c83rkqr09" target="_blank" rel="noopener">Microsoft Store listing</a> for Microsoft-signed installation, automatic Store updates, and zero SmartScreen prompt.</li>
+  <li><b>Standalone Installer:</b> Run <b>DriftSetup.exe</b>. Drift installs to <code>%LocalAppData%\\Programs\\Drift</code> for your Windows account without needing administrator rights.</li>
 </ul>
+<div class="note"><b>"Windows protected your PC"?</b> Standalone builds from independent developers can show SmartScreen until reputation builds. Prefer zero prompts? Install from the <b>Microsoft Store</b>, or verify <code>Get-FileHash .\\DriftSetup.exe</code> against the SHA-256 on the home page.</div>
+<h3>Installing on macOS</h3>
+<p>Open <b>Drift-3.2.0-mac.dmg</b> and drag <b>Drift</b> into <b>Applications</b>. Drift ships as a Universal binary for both Apple Silicon and Intel Macs.</p>
+<h3>Updating</h3>
+<p>The standalone Windows installer checks <code>driftbrowser.github.io/update.json</code> quietly, verifies the SHA-256 hash, and installs on close (or immediately from <b>Settings → About Drift</b>). The Microsoft Store version updates automatically through the Store.</p>
 <h3>Uninstalling</h3>
-<p>Open <b>Windows Settings → Apps → Installed apps</b>, find <b>Drift</b> and choose <b>Uninstall</b>. Your bookmarks, passwords and history are kept in case you come back, unless you tick <b>Also erase my browsing data</b>.</p>`,
+<p>On Windows, uninstall from <b>Settings → Apps → Installed apps → Drift</b>. On macOS, drag Drift from Applications to the Trash.</p>`,
         },
         {
           id: 'import', title: 'Bring your bookmarks and passwords', summary: 'Import from Chrome, Edge, Brave, Vivaldi, Opera, Arc or a file.',
@@ -88,7 +88,7 @@
         {
           id: 'tabs', title: 'Tabs', summary: 'Side or top tabs, pinning, reopening, muting and moving tabs.',
           body: `
-<p>Tabs live down the left side by default. Prefer them across the top? Press ${k('Ctrl+Shift+L')} or choose in <b>Settings → Tabs → Layout</b>. The sidebar can also sit on the right.</p>
+<p>Tabs live down the left side by default. Drag the divider edge between the sidebar and the page to resize your vertical sidebar to any comfortable width (double-click the edge to reset). Prefer tabs across the top? Press ${k('Ctrl+Shift+L')} or choose in <b>Settings → Tabs → Layout</b>. The sidebar can also sit on the right.</p>
 <ul>
   <li><b>New tab:</b> ${k('Ctrl+T')}, or the <b>+</b> button after your last tab.</li>
   <li><b>Close:</b> ${k('Ctrl+W')}, middle-click the tab, or its <b>×</b>. Closed one by mistake? ${k('Ctrl+Shift+T')} brings it back.</li>
@@ -193,6 +193,25 @@
 <p>Switch off <b>Settings → General → Video finder</b>. The button disappears and Drift stops looking for videos.</p>`,
         },
         {
+          id: 'downloads', title: 'Custom downloads & 4× boost', summary: 'Live ring progress, pop-out controls, pause, resume, retry and 4-stream boost.',
+          body: `
+<p>Drift replaces generic browser download shelves with a custom pop-up, a live circular progress ring around the toolbar download button, and a full downloads manager (${k('Ctrl+J')} or ${k('⌘+J')}).</p>
+<ul>
+  <li><b>4-stream Download Boost:</b> Accelerates large files with parallel byte-range streams when supported.</li>
+  <li><b>Full playback controls:</b> Pause, resume, cancel, retry, copy URL, or open the file and containing folder directly.</li>
+</ul>`,
+        },
+        {
+          id: 'inspect', title: 'Custom inspect drawer', summary: 'Inspect any element in a custom frosted-dark panel with DOM, styles and console.',
+          body: `
+<p>Press ${k('F12')} or ${k('Ctrl+Shift+I')} (${k('⌥+⌘+I')} on Mac) or left-click inspect mode to open Drift's own inspect drawer alongside or inside a tab. Pick elements visually, examine computed styles, and run console expressions without leaving Drift's UI.</p>`,
+        },
+        {
+          id: 'webapps', title: 'Install any site as an app', summary: 'Run YouTube, Claude, Netflix or Figma in clean standalone windows.',
+          body: `
+<p>Turn frequently used sites into focused standalone windows from the toolbar or site panel. Installed apps launch cleanly without the full browser sidebar and support full Widevine DRM video playback on Netflix, Spotify and Prime Video.</p>`,
+        },
+        {
           id: 'capture', title: 'Capture and hide', summary: 'Full-page screenshots, and hiding annoying parts of a page.',
           body: `
 <h3>Capture the whole page</h3>
@@ -228,13 +247,13 @@
 </ul>`,
         },
         {
-          id: 'wallpapers', title: 'New tab wallpapers', summary: 'Solids, gradients, day and night scenes, or your own picture.',
+          id: 'wallpapers', title: 'New tab clock, notepad & wallpapers', summary: 'Custom clock styles, frosted notepad & clipboard, wallpapers, or your own picture.',
           body: `
-<p>Click <b>✦ Wallpaper</b> on a new tab, or go to <b>Settings → General → New tab wallpaper</b>.</p>
+<p>Click <b>✦ Wallpaper</b> or customize right on the New Tab page:</p>
 <ul>
-  <li><b>Solids</b> and <b>Gradients</b> change shade with light and dark mode.</li>
-  <li><b>Images</b> (dunes, peaks, coast, hills, aurora, glass) are drawn for both day and night.</li>
-  <li><b>Your own:</b> pick any picture on your PC.</li>
+  <li><b>Clock styles:</b> Toggle 12h/24h, seconds, size, and 5 clock styles (minimal, bold, serif, mono, neon).</li>
+  <li><b>Frosted Notepad &amp; Clipboard:</b> A corner glass notepad and quick-pin clipboard right on every New Tab so notes stay one shortcut away.</li>
+  <li><b>Solids, Gradients &amp; Scenes:</b> Adapt cleanly to Light and Dark modes, or choose any picture on your computer.</li>
 </ul>`,
         },
       ],
@@ -271,9 +290,9 @@
           body: `
 <p>When you sign in somewhere, Drift offers to save the password. Next time, click the key in the address bar (or the field) to fill it in.</p>
 <ul>
-  <li>Passwords are encrypted with Windows Data Protection, tied to your Windows account. They never leave this PC.</li>
-  <li>A saved password is only offered on the exact site it was saved for, so a look-alike site can't get it.</li>
-  <li>Seeing or copying a password in <b>Settings → Passwords</b> asks for Windows Hello (your PIN, face or fingerprint) first.</li>
+  <li>Passwords are encrypted with Windows Data Protection on Windows, and CryptoKit AES-GCM + Keychain on macOS. They never leave your computer.</li>
+  <li>Drift also suggests strong random passwords automatically when you create an account.</li>
+  <li>Seeing or copying a password asks for Windows Hello (PIN, face or fingerprint) or macOS Touch ID first.</li>
   <li>Copied passwords are kept out of the Windows clipboard history.</li>
   <li>Never want to save on a site? Choose <b>Never here</b> on the save prompt.</li>
 </ul>`,

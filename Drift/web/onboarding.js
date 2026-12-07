@@ -3,7 +3,7 @@ const ACCENTS = ['#FF5A1F', '#F97316', '#F59E0B', '#10B981', '#06B6D4', '#3B82F6
 const TOGGLES = [
   ['blockAds', 'Block ads and trackers', 'Stopped before they load, so pages are lighter and faster.', true],
   ['updateBlockLists', 'Keep block lists fresh', 'Downloads EasyList & co. every few days. Nothing about you is sent.', true],
-  ['strictTracking', 'Strict tracking prevention', 'Cuts off cross-site trackers. A few sites may need a reload.', true],
+  ['strictTracking', 'Strict tracking prevention', 'Extra-strict cross-site blocking. May break Google/Microsoft sign-ins on some sites.', false],
   ['httpsOnly', 'Secure connections only', 'Upgrades every site to HTTPS and asks before an insecure one.', true],
   ['smartScreen', 'Phishing & malware warnings', 'Microsoft Defender SmartScreen checks risky sites and downloads.', true],
   ['clearOnExit', 'Forget everything when I close Drift', 'Clears history, cookies and cache on exit. You will be signed out.', false],
@@ -20,7 +20,7 @@ const state = {
   autoFloatVideo: true,
   tabsOnTop: false,
   searchSuggestions: true,
-  blockAds: true, updateBlockLists: true, strictTracking: true, httpsOnly: true, smartScreen: true, clearOnExit: false,
+  blockAds: true, updateBlockLists: true, strictTracking: false, httpsOnly: true, smartScreen: true, clearOnExit: false,
 };
 const steps = $$('.step');
 const LAST = steps.length - 1;

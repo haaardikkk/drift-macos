@@ -373,6 +373,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         }
         if let configuration {
             tab.url = ""
+            tab.opener = after
             tab.wake(configuration: configuration)
         } else if !activate {
             tab.load(tab.url)               // background tabs start loading straight away
@@ -404,9 +405,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         if inspectOpen { syncInspectToActiveTab() }
     }
 
-    func closeTab(_ tab: Tab) {
+    func closeTab(_ tab: Tab, selectOpener: Bool = false) {
         guard let i = tabs.firstIndex(of: tab) else { return }
         if !tab.isInternal, !tab.url.isEmpty, !isPrivate { closedTabs.append(tab.url) }
+        let preferredOpener = selectOpener ? tab.opener : nil
         tab.close()
         tabs.remove(at: i)
         if tabs.isEmpty {
@@ -416,7 +418,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         if active === tab {
             active = nil
             let next: Tab
-            switch Core.settings.afterClose {
+            if let op = preferredOpener, tabs.contains(op) {
+                next = op
+            } else {
+                switch Core.settings.afterClose {
             case "left":
                 next = tabs[max(0, i - 1)]
             case "previous":
@@ -869,6 +874,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard response.isForMainFrame else { return decisionHandler(.allow) }
         if let http = response.response as? HTTPURLResponse,
            (http.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased().hasPrefix("attachment") {
             return decisionHandler(.download)
@@ -971,7 +977,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     }
 
     func webViewDidClose(_ webView: WKWebView) {
-        if let tab = tab(for: webView) { closeTab(tab) }
+        guard let tab = tab(for: webView) else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.closeTab(tab, selectOpener: true)
+        }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {

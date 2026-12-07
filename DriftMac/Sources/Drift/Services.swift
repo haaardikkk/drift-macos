@@ -45,7 +45,12 @@ final class AdBlocker {
 
     /// Compiles the list for WebKit (cached between launches) and turns it on in every window.
     func start() async {
-        let hash = String(domains.sorted().joined(separator: "\n").hashValueStable)
+        let authWhitelist = [
+            "accounts.google.com", "accounts.youtube.com", "apis.google.com", "clients6.google.com", "gstatic.com", "googleapis.com",
+            "login.live.com", "account.live.com", "c.live.com", "login.microsoftonline.com", "msauth.net", "microsoftonline.com",
+            "appleid.apple.com", "idmsa.apple.com", "auth0.com", "okta.com"
+        ]
+        let hash = String((domains.sorted().joined(separator: "\n") + "|v32-auth-whitelist").hashValueStable)
         let store = WKContentRuleListStore.default()!
         if UserDefaults.standard.string(forKey: Self.hashKey) == hash,
            let cached = await withCheckedContinuation({ (c: CheckedContinuation<WKContentRuleList?, Never>) in
@@ -53,11 +58,21 @@ final class AdBlocker {
            }) {
             ruleList = cached
         } else {
-            let rules: [[String: Any]] = domains.sorted().map { d in
+            var rules: [[String: Any]] = domains.sorted().map { d in
                 ["trigger": ["url-filter": "^[^:]+://+([^:/]+\\.)?" + d.replacingOccurrences(of: ".", with: "\\.") + "[:/]",
                              "load-type": ["third-party"]],
                  "action": ["type": "block"]]
             }
+            for d in authWhitelist {
+                rules.append([
+                    "trigger": ["url-filter": "^[^:]+://+([^:/]+\\.)?" + d.replacingOccurrences(of: ".", with: "\\.") + "[:/]"],
+                    "action": ["type": "ignore-previous-rules"]
+                ])
+            }
+            rules.append([
+                "trigger": ["url-filter": ".*", "if-domain": authWhitelist.map { "*\($0)" }],
+                "action": ["type": "ignore-previous-rules"]
+            ])
             guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8) else { return }
             let compiled = await withCheckedContinuation({ (c: CheckedContinuation<WKContentRuleList?, Never>) in
                 store.compileContentRuleList(forIdentifier: Self.identifier, encodedContentRuleList: json) { list, error in

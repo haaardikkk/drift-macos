@@ -75,7 +75,7 @@ struct AppSettings: Codable {
     var keepActiveTransfersAwake = true
     var blockAds = true
     var updateBlockLists = true
-    var strictTracking = true
+    var strictTracking = false
     var httpsOnly = true
     var smartScreen = true
     var clearOnExit = false

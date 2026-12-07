@@ -30,6 +30,7 @@ final class Tab: NSObject {
     var icon: NSImage?
     private(set) var webView: WKWebView?
     weak var owner: BrowserWindow?
+    weak var opener: Tab?
     var lastActive = Date()
     var sleptAt: Date?
     var downloads = 0
@@ -199,6 +200,7 @@ final class Tab: NSObject {
             w.navigationDelegate = nil
             w.uiDelegate = nil
             w.removeFromSuperview()
+            DispatchQueue.main.async { _ = w }
         }
         webView = nil
     }
