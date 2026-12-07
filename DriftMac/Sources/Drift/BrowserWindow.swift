@@ -15,6 +15,87 @@ final class CardView: NSView {
     }
 }
 
+/// Draggable vertical splitter between the sidebar and the page card.
+@MainActor
+final class SidebarSplitterView: NSView {
+    private let pill = NSView()
+    private var tracking: NSTrackingArea?
+    private var dragStartX: CGFloat = 0
+    private var dragging = false
+
+    var onDragStart: (() -> Void)?
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        pill.wantsLayer = true
+        pill.layer?.cornerRadius = 1.25
+        pill.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+        pill.alphaValue = 0
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(pill)
+        NSLayoutConstraint.activate([
+            pill.widthAnchor.constraint(equalToConstant: 2.5),
+            pill.heightAnchor.constraint(equalToConstant: 36),
+            pill.centerXAnchor.constraint(equalTo: centerXAnchor),
+            pill.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard !dragging else { return }
+        pill.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+        pill.animator().alphaValue = 0.75
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard !dragging else { return }
+        pill.animator().alphaValue = 0
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
+        }
+        dragging = true
+        dragStartX = NSEvent.mouseLocation.x
+        pill.layer?.backgroundColor = Core.accent.cgColor
+        pill.alphaValue = 1
+        onDragStart?()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragging else { return }
+        onDrag?(NSEvent.mouseLocation.x - dragStartX)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard dragging else { return }
+        dragging = false
+        pill.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
+        pill.animator().alphaValue = 0
+        onDragEnd?()
+    }
+}
+
 /// A Drift window: tabs down the side, the page on a rounded card.
 @MainActor
 final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
@@ -25,6 +106,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     private var closedTabs: [String] = []
 
     private let sidebar = NSVisualEffectView()
+    private let sidebarSplitter = SidebarSplitterView()
     private let address = AddressField()
     private let tabList = NSStackView()
     let appInfo: InstalledWebApp?
@@ -90,6 +172,8 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     // MARK: - Layout
 
+    private var preferredSidebarWidth: CGFloat { CGFloat(min(480, max(180, Core.settings.sidebarWidth))) }
+
     private func buildUI() {
         guard let root = window?.contentView else { return }
 
@@ -112,7 +196,38 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         root.layer?.insertSublayer(tintLayer, at: 0)
         root.addSubview(card)
 
-        sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: Core.settings.sidebarFolded ? 0 : 248)
+        sidebarSplitter.translatesAutoresizingMaskIntoConstraints = false
+        sidebarSplitter.isHidden = Core.settings.sidebarFolded || appInfo != nil
+        var dragStartWidth: CGFloat = preferredSidebarWidth
+        sidebarSplitter.onDragStart = { [weak self] in
+            guard let self else { return }
+            dragStartWidth = self.sidebarWidth.constant
+        }
+        sidebarSplitter.onDrag = { [weak self] dx in
+            guard let self, !self.sidebar.isHidden else { return }
+            let rootW = self.window?.contentView?.bounds.width ?? 1200
+            let maxW = max(260, min(480, rootW * 0.45))
+            let delta = Core.settings.sidebarRight ? -dx : dx
+            self.sidebarWidth.constant = min(maxW, max(180, dragStartWidth + delta))
+            self.card.needsLayout = true
+        }
+        sidebarSplitter.onDragEnd = { [weak self] in
+            guard let self, !self.isPrivate else { return }
+            Core.settings.sidebarWidth = Double(self.sidebarWidth.constant)
+            Core.saveSettings()
+        }
+        sidebarSplitter.onDoubleClick = { [weak self] in
+            guard let self, !self.sidebar.isHidden else { return }
+            self.sidebarWidth.constant = 248
+            self.card.needsLayout = true
+            if !self.isPrivate {
+                Core.settings.sidebarWidth = 248
+                Core.saveSettings()
+            }
+        }
+        root.addSubview(sidebarSplitter)
+
+        sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: Core.settings.sidebarFolded ? 0 : preferredSidebarWidth)
         sidebar.isHidden = Core.settings.sidebarFolded
         applyLook()
 
@@ -377,7 +492,9 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     func fullscreenChanged(_ tab: Tab, inFullscreen: Bool) {
         card.layer?.masksToBounds = !inFullscreen
-        if !inFullscreen, tab === active, let view = tab.webView {
+        if inFullscreen {
+            ensureAutoHideDockInFullscreen()
+        } else if tab === active, let view = tab.webView {
             if view.superview !== card {
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.autoresizingMask = [.width, .height]
@@ -464,7 +581,8 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     @objc func toggleSidebar() {
         let fold = !sidebar.isHidden
         sidebar.isHidden = fold
-        sidebarWidth.constant = fold ? 0 : 248
+        sidebarWidth.constant = fold ? 0 : preferredSidebarWidth
+        sidebarSplitter.isHidden = fold || appInfo != nil
         if !isPrivate {
             Core.settings.sidebarFolded = fold
             Core.saveSettings()
@@ -548,10 +666,42 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         if let root = window?.contentView { tintLayer.frame = root.bounds }
     }
 
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        var opts = proposedOptions
+        opts.remove([.hideDock, .hideMenuBar])
+        opts.insert([.fullScreen, .autoHideDock, .autoHideMenuBar])
+        return opts
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        card.layer?.cornerRadius = 0
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        ensureAutoHideDockInFullscreen()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        applyLook()
+    }
+
+    private func ensureAutoHideDockInFullscreen() {
+        // Keep auto-hidden Dock & menu bar accessible via screen-edge hover in fullscreen (never .hideDock).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            var opts = NSApp.presentationOptions
+            if opts.contains(.hideDock) || opts.contains(.hideMenuBar) {
+                opts.remove([.hideDock, .hideMenuBar])
+                opts.insert([.autoHideDock, .autoHideMenuBar])
+                NSApp.presentationOptions = opts
+            }
+        }
+    }
+
     func applyLook() {
         guard let root = window?.contentView else { return }
         if appInfo != nil {
             sidebar.isHidden = true
+            sidebarSplitter.isHidden = true
             card.layer?.cornerRadius = 0
             NSLayoutConstraint.deactivate(layoutConstraints)
             layoutConstraints = [
@@ -566,7 +716,9 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         }
         let f = CGFloat(min(16, max(0, Core.settings.pageFrame)))
         let right = Core.settings.sidebarRight
-        card.layer?.cornerRadius = CGFloat(min(20, max(0, Core.settings.pageCorners)))
+        let fs = window?.styleMask.contains(.fullScreen) == true
+        card.layer?.cornerRadius = fs ? 0 : CGFloat(min(20, max(0, Core.settings.pageCorners)))
+        sidebarSplitter.isHidden = sidebar.isHidden
         NSLayoutConstraint.deactivate(layoutConstraints)
         if right {
             layoutConstraints = [
@@ -574,6 +726,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
                 sidebar.topAnchor.constraint(equalTo: root.topAnchor),
                 sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
                 sidebarWidth,
+                sidebarSplitter.centerXAnchor.constraint(equalTo: sidebar.leadingAnchor),
+                sidebarSplitter.topAnchor.constraint(equalTo: root.topAnchor),
+                sidebarSplitter.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                sidebarSplitter.widthAnchor.constraint(equalToConstant: 6),
                 card.trailingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: -f),
                 card.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: f),
                 card.topAnchor.constraint(equalTo: root.topAnchor, constant: f),
@@ -585,6 +741,10 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
                 sidebar.topAnchor.constraint(equalTo: root.topAnchor),
                 sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
                 sidebarWidth,
+                sidebarSplitter.centerXAnchor.constraint(equalTo: sidebar.trailingAnchor),
+                sidebarSplitter.topAnchor.constraint(equalTo: root.topAnchor),
+                sidebarSplitter.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                sidebarSplitter.widthAnchor.constraint(equalToConstant: 6),
                 card.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: f),
                 card.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -f),
                 card.topAnchor.constraint(equalTo: root.topAnchor, constant: f),

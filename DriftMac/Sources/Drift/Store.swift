@@ -83,6 +83,7 @@ struct AppSettings: Codable {
     var videoFinder = true
     var offerToSavePasswords = true
     var sidebarFolded = false
+    var sidebarWidth: Double = 248
     var tabsOnTop = false
     var searchSuggestions = true
     var ambientMode = true
@@ -141,7 +142,7 @@ struct AppSettings: Codable {
         get(.blockAds, &blockAds); get(.updateBlockLists, &updateBlockLists); get(.strictTracking, &strictTracking)
         get(.httpsOnly, &httpsOnly); get(.smartScreen, &smartScreen); get(.clearOnExit, &clearOnExit)
         get(.autoFloatVideo, &autoFloatVideo); get(.videoFinder, &videoFinder); get(.offerToSavePasswords, &offerToSavePasswords)
-        get(.sidebarFolded, &sidebarFolded); get(.tabsOnTop, &tabsOnTop); get(.searchSuggestions, &searchSuggestions)
+        get(.sidebarFolded, &sidebarFolded); get(.sidebarWidth, &sidebarWidth); get(.tabsOnTop, &tabsOnTop); get(.searchSuggestions, &searchSuggestions)
         get(.ambientMode, &ambientMode); get(.themeColors, &themeColors); get(.themeIntensity, &themeIntensity)
         get(.themeNoise, &themeNoise); get(.themeNoiseKind, &themeNoiseKind); get(.themeAngle, &themeAngle)
         get(.sidebarRight, &sidebarRight); get(.pageFrame, &pageFrame); get(.pageCorners, &pageCorners)
