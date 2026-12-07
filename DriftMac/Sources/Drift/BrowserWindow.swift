@@ -422,12 +422,13 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
                 next = op
             } else {
                 switch Core.settings.afterClose {
-            case "left":
-                next = tabs[max(0, i - 1)]
-            case "previous":
-                next = tabs.max(by: { $0.lastActive < $1.lastActive }) ?? tabs[min(i, tabs.count - 1)]
-            default:
-                next = tabs[min(i, tabs.count - 1)]
+                case "left":
+                    next = tabs[max(0, i - 1)]
+                case "previous":
+                    next = tabs.max(by: { $0.lastActive < $1.lastActive }) ?? tabs[min(i, tabs.count - 1)]
+                default:
+                    next = tabs[min(i, tabs.count - 1)]
+                }
             }
             select(next)
         }
