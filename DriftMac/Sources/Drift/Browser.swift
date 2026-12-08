@@ -51,7 +51,9 @@ enum Browser {
 
     /// Opens a link from another app in a tab.
     static func open(_ url: String) {
-        if let w = current { w.newTab(url) } else { openWindow(url: url) }
+        if let w = current, !w.isPopup { w.newTab(url) }
+        else if let w = windows.last(where: { !$0.isPopup }) { w.newTab(url); w.window?.makeKeyAndOrderFront(nil) }
+        else { openWindow(url: url) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -85,7 +87,7 @@ enum Browser {
     }
 
     static func saveSession() {
-        let list = windows.filter { !$0.isPrivate && $0.appInfo == nil && !$0.tabs.isEmpty }.map(\.sessionData)
+        let list = windows.filter { !$0.isPrivate && !$0.isPopup && $0.appInfo == nil && !$0.tabs.isEmpty }.map(\.sessionData)
         JSONFile.save(list, Paths.session)
     }
 

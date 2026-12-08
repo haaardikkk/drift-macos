@@ -62,6 +62,9 @@ function draw() {
     } else {
       acts.push(h('button', { class: 'btn pri', onclick: () => Drift.send('dl-retry', { id: it.id }) }, 'Retry'));
     }
+    if (it.url) {
+      acts.push(h('button', { class: 'btn', title: 'Copy download link', onclick: () => Drift.send('dl-copy', { id: it.id }) }, 'Copy link'));
+    }
     acts.push(h('button', { class: 'btn', title: 'Remove from list', onclick: () => Drift.send('dl-remove', { id: it.id }) }, '×'));
 
     const info = h('div', { style: { minWidth: 0 } },

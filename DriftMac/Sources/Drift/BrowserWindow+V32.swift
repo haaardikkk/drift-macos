@@ -52,6 +52,10 @@ extension BrowserWindow {
         keyButton.isHidden = tab.isInternal || Core.vault.forOrigin(tab.url).isEmpty
         if let app = appInfo {
             window?.title = tab.title.isEmpty ? app.name : "\(app.name) — \(tab.title)"
+        } else if isPopup {
+            let host = UrlUtil.host(tab.url) ?? "Sign in"
+            let prefix = tab.url.lowercased().hasPrefix("https://") ? "🔒 " : ""
+            window?.title = tab.title.isEmpty ? "\(prefix)\(host)" : "\(prefix)\(host) — \(tab.title)"
         }
     }
 
@@ -227,6 +231,9 @@ extension BrowserWindow {
                     mkBtn("Retry", #selector(dlRetryAction(_:)))
                     mkBtn("Remove", #selector(dlRemoveAction(_:)))
                 }
+                if !d.url.isEmpty {
+                    mkBtn("Copy link", #selector(dlCopyAction(_:)))
+                }
                 inner.addArrangedSubview(acts)
                 row.contentView = inner
                 stack.addArrangedSubview(row)
@@ -261,6 +268,14 @@ extension BrowserWindow {
     @objc private func dlCancelAction(_ sender: NSButton) { if let id = sender.identifier?.rawValue { Downloads.shared.cancel(id) } }
     @objc private func dlRetryAction(_ sender: NSButton) { if let id = sender.identifier?.rawValue { Downloads.shared.retry(id) } }
     @objc private func dlRemoveAction(_ sender: NSButton) { if let id = sender.identifier?.rawValue { Downloads.shared.remove(id) } }
+    @objc private func dlCopyAction(_ sender: NSButton) {
+        if let id = sender.identifier?.rawValue, let u = Downloads.shared.items.first(where: { $0.id == id })?.url, !u.isEmpty {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(u, forType: .string)
+            toast("Download link copied")
+        }
+    }
     @objc private func dlOpenAction(_ sender: NSButton) {
         if let id = sender.identifier?.rawValue, let p = Downloads.shared.items.first(where: { $0.id == id })?.filePath, !p.isEmpty {
             NSWorkspace.shared.open(URL(fileURLWithPath: p))

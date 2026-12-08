@@ -92,6 +92,53 @@ extension BrowserWindow {
             Core.vault.remove(str("id", 64))
             reply(Self.passwordList())
 
+        case "pw-copy-user":
+            if let entry = Core.vault.get(str("id", 64)), !entry.username.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(entry.username, forType: .string)
+                self.toast("Username copied")
+            }
+
+        case "pw-copy-origin":
+            if let entry = Core.vault.get(str("id", 64)), !entry.origin.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(entry.origin, forType: .string)
+                self.toast("Website copied")
+            }
+
+        case "pw-add":
+            var rawOrigin = str("origin", 512).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawOrigin.contains("://") { rawOrigin = "https://" + rawOrigin }
+            let user = str("username", 256)
+            let pass = str("password", 512)
+            guard let validOrigin = UrlUtil.origin(rawOrigin), !pass.isEmpty else {
+                self.toast("Enter a valid website and password")
+                return
+            }
+            Core.vault.upsert(origin: validOrigin, username: user, password: pass)
+            reply(Self.passwordList())
+            self.toast("Password saved")
+
+        case "pw-update":
+            let id = str("id", 64)
+            var origin = str("origin", 512).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !origin.isEmpty && !origin.contains("://") { origin = "https://" + origin }
+            let user = str("username", 256)
+            let pass = str("password", 512)
+            Task { @MainActor in
+                let ok = await VaultStore.authenticate(reason: "Update a saved password in Drift")
+                guard ok else { return }
+                if Core.vault.update(id: id, origin: origin.isEmpty ? nil : origin, username: user, password: pass.isEmpty ? nil : pass) {
+                    reply(Self.passwordList())
+                    if !pass.isEmpty {
+                        reply(["type": "pw-revealed", "id": id, "password": pass])
+                    }
+                    self.toast("Password updated")
+                }
+            }
+
         case "pw-import":
             importPasswordsDialog { added, updated in
                 reply(["type": "pw-imported", "added": added, "updated": updated, "hasFile": (added + updated) > 0])
@@ -109,6 +156,59 @@ extension BrowserWindow {
 
         case "bm-delete":
             Core.bookmarks.remove(id: str("id", 64))
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-add":
+            var url = str("url", 2048).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.contains("://") { url = "https://" + url }
+            if Core.bookmarks.add(title: str("title", 256), url: url, folder: str("folder", 256)) == nil {
+                self.toast("Enter a valid http/https website URL")
+            } else {
+                self.toast("Bookmark added")
+            }
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-edit":
+            var url = str("url", 2048).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !url.contains("://") { url = "https://" + url }
+            if !Core.bookmarks.update(id: str("id", 64), title: str("title", 256), url: url, folder: str("folder", 256)) {
+                self.toast("Enter a valid http/https URL")
+            } else {
+                self.toast("Bookmark updated")
+            }
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-move":
+            if Core.bookmarks.move(id: str("id", 64), folder: str("folder", 256)) {
+                self.toast("Moved bookmark")
+            }
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-copy":
+            if let b = Core.bookmarks.items.first(where: { $0.id == str("id", 64) }), !b.url.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(b.url, forType: .string)
+                self.toast("Bookmark URL copied")
+            }
+
+        case "bm-folder-add":
+            Core.bookmarks.createFolder(str("path", 256))
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-folder-rename":
+            _ = Core.bookmarks.renameFolder(oldPath: str("oldPath", 256), newPath: str("newPath", 256))
+            reply(Self.bookmarkList())
+            Browser.refreshChrome()
+
+        case "bm-folder-delete":
+            let delItems = (m["deleteItems"] as? Bool) ?? false
+            Core.bookmarks.deleteFolder(str("path", 256), deleteItems: delItems)
             reply(Self.bookmarkList())
             Browser.refreshChrome()
 
@@ -242,6 +342,13 @@ extension BrowserWindow {
             }
         case "dl-remove":
             Downloads.shared.remove(str("id", 64))
+        case "dl-copy":
+            if let url = Downloads.shared.items.first(where: { $0.id == str("id", 64) })?.url, !url.isEmpty {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(url, forType: .string)
+                self.toast("Download link copied")
+            }
         case "dl-clear":
             Downloads.shared.clearHistory()
         case "dl-folder":
@@ -361,7 +468,7 @@ extension BrowserWindow {
     }
 
     static func bookmarkList() -> [String: Any] {
-        ["type": "bm-list", "items": Core.bookmarks.items.map { b -> [String: Any] in
+        ["type": "bm-list", "folders": Core.bookmarks.allFolders(), "items": Core.bookmarks.items.map { b -> [String: Any] in
             ["id": b.id, "title": b.title, "url": b.url, "folder": b.folder, "icon": Favicons.dataURI(UrlUtil.host(b.url))]
         }]
     }

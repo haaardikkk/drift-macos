@@ -100,6 +100,7 @@ final class SidebarSplitterView: NSView {
 @MainActor
 final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     let isPrivate: Bool
+    let isPopup: Bool
     private let dataStore: WKWebsiteDataStore
     private(set) var tabs: [Tab] = []
     private(set) var active: Tab?
@@ -147,18 +148,19 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     static let newTabURL = InternalScheme.url("newtab.html")
 
-    init(isPrivate: Bool = false, frame: NSRect? = nil, app: InstalledWebApp? = nil) {
+    init(isPrivate: Bool = false, frame: NSRect? = nil, app: InstalledWebApp? = nil, isPopup: Bool = false, dataStore: WKWebsiteDataStore? = nil) {
         self.isPrivate = isPrivate
+        self.isPopup = isPopup
         self.appInfo = app
-        dataStore = isPrivate ? .nonPersistent() : .default()
-        let rect = frame ?? NSRect(x: 0, y: 0, width: 1280, height: 820)
+        self.dataStore = dataStore ?? (isPrivate ? .nonPersistent() : .default())
+        let rect = frame ?? NSRect(x: 0, y: 0, width: isPopup ? 520 : 1280, height: isPopup ? 680 : 820)
         let win = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                            backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
-        win.titleVisibility = app != nil ? .visible : .hidden
-        win.title = app?.name ?? (isPrivate ? "Drift: Private" : "Drift")
-        win.minSize = NSSize(width: 640, height: 420)
-        win.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling]
+        win.titleVisibility = (app != nil || isPopup) ? .visible : .hidden
+        win.title = app?.name ?? (isPopup ? "Sign in — Drift" : (isPrivate ? "Drift: Private" : "Drift"))
+        win.minSize = isPopup ? NSSize(width: 360, height: 420) : NSSize(width: 640, height: 420)
+        win.collectionBehavior = isPopup ? [.fullScreenAuxiliary] : [.fullScreenPrimary, .fullScreenAllowsTiling]
         win.tabbingMode = .disallowed
         win.isReleasedWhenClosed = false
         win.backgroundColor = isPrivate ? NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0.10, green: 0.08, blue: 0.16, alpha: 1) : NSColor(srgbRed: 0.93, green: 0.91, blue: 0.98, alpha: 1) } : .windowBackgroundColor
@@ -412,7 +414,11 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
         tab.close()
         tabs.remove(at: i)
         if tabs.isEmpty {
-            window?.close()
+            if isPopup {
+                window?.close()
+            } else {
+                newTab()
+            }
             return
         }
         if active === tab {
@@ -660,13 +666,13 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
             NotificationCenter.default.removeObserver(obs)
             downloadsObserver = nil
         }
-        if !isPrivate && appInfo == nil { Browser.rememberFrame(window?.frame) }
+        if !isPrivate && appInfo == nil && !isPopup { Browser.rememberFrame(window?.frame) }
         for t in tabs { t.close() }
         tabs.removeAll()
         Browser.windowClosed(self)
     }
 
-    func windowDidBecomeMain(_ notification: Notification) { Browser.lastMain = self }
+    func windowDidBecomeMain(_ notification: Notification) { if !isPopup { Browser.lastMain = self } }
 
     func windowDidResize(_ notification: Notification) {
         if let root = window?.contentView { tintLayer.frame = root.bounds }
@@ -705,7 +711,7 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     func applyLook() {
         guard let root = window?.contentView else { return }
-        if appInfo != nil {
+        if appInfo != nil || isPopup {
             sidebar.isHidden = true
             sidebarSplitter.isHidden = true
             card.layer?.cornerRadius = 0
@@ -982,6 +988,23 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let opener = tab(for: webView)
+        let targetUrl = action.request.url?.absoluteString
+        let hasFeatures = windowFeatures.width != nil || windowFeatures.height != nil || windowFeatures.x != nil || windowFeatures.y != nil
+        if (opener?.isInternal != true) && (hasFeatures || UrlUtil.isSignInPopupUrl(targetUrl)) {
+            let w = max(380, min(1100, windowFeatures.width?.doubleValue ?? 520))
+            let h = max(440, min(900, windowFeatures.height?.doubleValue ?? 680))
+            var rect = NSRect(x: 0, y: 0, width: w, height: h)
+            if let wf = window?.frame {
+                rect.origin = NSPoint(x: wf.midX - w / 2, y: wf.midY - h / 2)
+            }
+            let pop = BrowserWindow(isPrivate: isPrivate, frame: rect, isPopup: true, dataStore: dataStore)
+            Browser.windows.append(pop)
+            let popTab = pop.newTab(nil, activate: true, after: nil, configuration: configuration)
+            popTab.opener = opener
+            pop.showWindow(nil)
+            pop.window?.makeKeyAndOrderFront(nil)
+            return popTab.webView
+        }
         let tab = newTab(nil, activate: true, after: opener, configuration: configuration)
         return tab.webView
     }
@@ -989,7 +1012,14 @@ final class BrowserWindow: NSWindowController, NSWindowDelegate, WKNavigationDel
     func webViewDidClose(_ webView: WKWebView) {
         guard let tab = tab(for: webView) else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.closeTab(tab, selectOpener: true)
+            guard let self else { return }
+            if self.isPopup {
+                let returnTo = tab.opener?.owner
+                self.window?.close()
+                returnTo?.window?.makeKeyAndOrderFront(nil)
+                return
+            }
+            self.closeTab(tab, selectOpener: true)
         }
     }
 

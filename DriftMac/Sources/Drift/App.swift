@@ -258,7 +258,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func newWindow() { Browser.openWindow() }
     @objc func newPrivateWindow() { Browser.openWindow(isPrivate: true) }
     @objc func openLocation() { if let w { w.focusAddress() } else { Browser.openWindow() } }
-    @objc func closeTab() { if let w, let t = w.active { w.closeTab(t) } else { NSApp.keyWindow?.performClose(nil) } }
+    @objc func closeTab() {
+        if let w, w.isPopup { w.window?.performClose(nil) }
+        else if let w, let t = w.active { w.closeTab(t) }
+        else { NSApp.keyWindow?.performClose(nil) }
+    }
     @objc func reopenTab() { w?.reopenClosedTab() }
     @objc func find() { w?.showFind() }
     @objc func findNext() { w?.findNext() }

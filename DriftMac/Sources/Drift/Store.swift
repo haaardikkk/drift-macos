@@ -105,6 +105,7 @@ struct AppSettings: Codable {
     var showFullUrl = false
     var tabGlow = "subtle"
     var bookmarkBar = "newtab"
+    var bookmarkFolders: [String] = []
     var blockedTotal = 0
     var neverSave: [String] = []
     var extensionFolders: [String: String] = [:]
@@ -149,7 +150,7 @@ struct AppSettings: Codable {
         get(.afterClose, &afterClose); get(.newTabPlace, &newTabPlace); get(.restoreTabs, &restoreTabs)
         get(.confirmCloseMany, &confirmCloseMany); get(.tabCycleOrder, &tabCycleOrder); get(.neverSleep, &neverSleep)
         get(.closeUnusedHours, &closeUnusedHours); get(.showFullUrl, &showFullUrl); get(.tabGlow, &tabGlow)
-        get(.bookmarkBar, &bookmarkBar); get(.blockedTotal, &blockedTotal)
+        get(.bookmarkBar, &bookmarkBar); get(.bookmarkFolders, &bookmarkFolders); get(.blockedTotal, &blockedTotal)
         get(.neverSave, &neverSave); get(.extensionFolders, &extensionFolders); get(.shortcuts, &shortcuts)
         get(.downloadBoost, &downloadBoost); get(.showClock, &showClock); get(.clockFormat, &clockFormat)
         get(.clockSeconds, &clockSeconds); get(.clockStyle, &clockStyle); get(.clockSize, &clockSize)
@@ -265,6 +266,127 @@ final class BookmarkStore {
 
     func remove(id: String) {
         items.removeAll { $0.id == id }
+        save()
+    }
+
+    static func normalizeFolder(_ folder: String?) -> String {
+        guard let folder else { return "" }
+        let segs = folder.split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+        return segs.joined(separator: "/")
+    }
+
+    func allFolders() -> [String] {
+        var set = Set<String>()
+        func addHier(_ p: String) {
+            let parts = p.split(separator: "/")
+            for i in 1...max(1, parts.count) where i <= parts.count {
+                set.insert(parts.prefix(i).joined(separator: "/"))
+            }
+        }
+        for f in Core.settings.bookmarkFolders {
+            let n = Self.normalizeFolder(f)
+            if !n.isEmpty { addHier(n) }
+        }
+        for b in items {
+            let n = Self.normalizeFolder(b.folder)
+            if !n.isEmpty { addHier(n) }
+        }
+        return set.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    @discardableResult
+    func add(title: String, url: String, folder: String? = nil) -> Bookmark? {
+        let raw = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let u = URL(string: raw), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
+        let normFolder = Self.normalizeFolder(folder)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = Bookmark(title: cleanTitle.isEmpty ? (u.host ?? u.absoluteString) : cleanTitle, url: u.absoluteString, folder: normFolder)
+        items.append(b)
+        if !normFolder.isEmpty { createFolder(normFolder) }
+        save()
+        return b
+    }
+
+    func update(id: String, title: String, url: String, folder: String?) -> Bool {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return false }
+        let raw = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let u = URL(string: raw), let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        let normFolder = Self.normalizeFolder(folder)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        items[idx].title = cleanTitle.isEmpty ? (u.host ?? u.absoluteString) : cleanTitle
+        items[idx].url = u.absoluteString
+        items[idx].folder = normFolder
+        if !normFolder.isEmpty { createFolder(normFolder) }
+        save()
+        return true
+    }
+
+    func move(id: String, folder: String?) -> Bool {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return false }
+        let normFolder = Self.normalizeFolder(folder)
+        items[idx].folder = normFolder
+        if !normFolder.isEmpty { createFolder(normFolder) }
+        save()
+        return true
+    }
+
+    func createFolder(_ path: String?) {
+        let norm = Self.normalizeFolder(path)
+        guard !norm.isEmpty else { return }
+        if !Core.settings.bookmarkFolders.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
+            Core.settings.bookmarkFolders.append(norm)
+            Core.saveSettings()
+        }
+    }
+
+    @discardableResult
+    func renameFolder(oldPath: String?, newPath: String?) -> Bool {
+        let oldNorm = Self.normalizeFolder(oldPath)
+        let newNorm = Self.normalizeFolder(newPath)
+        guard !oldNorm.isEmpty, !newNorm.isEmpty,
+              oldNorm.caseInsensitiveCompare(newNorm) != .orderedSame,
+              !newNorm.lowercased().hasPrefix(oldNorm.lowercased() + "/") else { return false }
+
+        func remap(_ p: String) -> String {
+            if p.caseInsensitiveCompare(oldNorm) == .orderedSame { return newNorm }
+            if p.lowercased().hasPrefix(oldNorm.lowercased() + "/") {
+                return newNorm + String(p.dropFirst(oldNorm.count))
+            }
+            return p
+        }
+
+        for i in items.indices {
+            items[i].folder = remap(Self.normalizeFolder(items[i].folder))
+        }
+        var seen = Set<String>()
+        Core.settings.bookmarkFolders = Core.settings.bookmarkFolders
+            .map { remap(Self.normalizeFolder($0)) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        createFolder(newNorm)
+        save()
+        return true
+    }
+
+    func deleteFolder(_ path: String?, deleteItems: Bool) {
+        let norm = Self.normalizeFolder(path)
+        guard !norm.isEmpty else { return }
+        let parent: String
+        if let slash = norm.lastIndex(of: "/") { parent = String(norm[..<slash]) }
+        else { parent = "" }
+        func matches(_ f: String) -> Bool {
+            f.caseInsensitiveCompare(norm) == .orderedSame || f.lowercased().hasPrefix(norm.lowercased() + "/")
+        }
+        if deleteItems {
+            items.removeAll { matches(Self.normalizeFolder($0.folder)) }
+        } else {
+            for i in items.indices where matches(Self.normalizeFolder(items[i].folder)) {
+                items[i].folder = parent
+            }
+        }
+        Core.settings.bookmarkFolders.removeAll { matches(Self.normalizeFolder($0)) }
+        Core.saveSettings()
         save()
     }
 }

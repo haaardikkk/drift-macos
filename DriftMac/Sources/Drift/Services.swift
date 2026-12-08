@@ -253,6 +253,52 @@ struct DownloadRecord: Codable {
     var error = ""
     var startedAt = Date()
     var completedAt: Date?
+    var chunkDone: [Int64]?
+}
+
+/// Streams a single HTTP range via URLSessionDataDelegate without per-byte AsyncBytes overhead.
+private final class RangeChunkStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private var cont: AsyncThrowingStream<Data, Error>.Continuation?
+    private var session: URLSession?
+
+    func stream(for request: URLRequest, configuration: URLSessionConfiguration) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { continuation in
+            self.cont = continuation
+            let s = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+            self.session = s
+            let task = s.dataTask(with: request)
+            continuation.onTermination = { _ in
+                task.cancel()
+                s.invalidateAndCancel()
+            }
+            task.resume()
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            completionHandler(.cancel)
+            cont?.finish(throwing: URLError(.badServerResponse))
+            session.finishTasksAndInvalidate()
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        cont?.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            cont?.finish(throwing: error)
+        } else {
+            cont?.finish()
+        }
+        cont = nil
+        session.finishTasksAndInvalidate()
+    }
 }
 
 /// Custom download manager for Drift on macOS with pause/continue, retry, and multi-stream HTTP range Boost.
@@ -260,6 +306,17 @@ struct DownloadRecord: Codable {
 final class Downloads: NSObject, WKDownloadDelegate {
     static let shared = Downloads()
     static let changedNotification = Notification.Name("com.drift.browser.downloadsChanged")
+
+    private static let boostConfig: URLSessionConfiguration = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 7 * 86400
+        c.httpMaximumConnectionsPerHost = 8
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return c
+    }()
+    private static let boostSession = URLSession(configuration: boostConfig)
+    private var lastSaveTime = Date.distantPast
 
     private final class LiveEntry {
         var id: String
@@ -296,16 +353,22 @@ final class Downloads: NSObject, WKDownloadDelegate {
         items = JSONFile.load([DownloadRecord].self, Paths.downloads) ?? []
         for i in items.indices {
             if items[i].state == "downloading" { items[i].state = "interrupted" }
+            if (items[i].state == "interrupted" || items[i].state == "paused"),
+               items[i].url.lowercased().hasPrefix("http") {
+                items[i].canResume = true
+            }
             items[i].speedBytes = 0
         }
     }
 
     func save() {
+        lastSaveTime = Date()
         JSONFile.save(Array(items.prefix(300)), Paths.downloads)
     }
 
     private func notify() {
         active = activeCount
+        if Date().timeIntervalSince(lastSaveTime) >= 5 { save() }
         NotificationCenter.default.post(name: Self.changedNotification, object: nil)
     }
 
@@ -329,6 +392,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
                              file: URL(fileURLWithPath: ""), source: download.originalRequest?.url)
         ensurePollTimer()
         notify()
+        save()
     }
 
     private func ensurePollTimer() {
@@ -430,7 +494,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
     func retry(_ id: String) {
         guard let idx = items.firstIndex(where: { $0.id == id }),
               items[idx].url.lowercased().hasPrefix("http") else { return }
-        runBoosted(id: id, resume: false)
+        runBoosted(id: id, resume: true)
     }
 
     func tryBoost(_ id: String) {
@@ -440,9 +504,10 @@ final class Downloads: NSObject, WKDownloadDelegate {
         let urlStr = items[idx].url
         Task {
             guard let url = URL(string: urlStr) else { return }
-            var req = URLRequest(url: url, timeoutInterval: 15)
+            var req = URLRequest(url: url, timeoutInterval: 20)
             req.httpMethod = "HEAD"
-            guard let (_, resp) = try? await URLSession.shared.data(for: req),
+            req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+            guard let (_, resp) = try? await Self.boostSession.data(for: req),
                   let http = resp as? HTTPURLResponse,
                   (200..<300).contains(http.statusCode),
                   let clStr = http.value(forHTTPHeaderField: "Content-Length"),
@@ -473,19 +538,29 @@ final class Downloads: NSObject, WKDownloadDelegate {
         let destPath = items[idx].filePath
         let partPath = destPath + ".driftpart"
         let sourceURL = url
+        let fallbackTotal = items[idx].totalBytes
 
         boostTasks[id] = Task {
             do {
-                let headReq: URLRequest = { var r = URLRequest(url: sourceURL); r.httpMethod = "HEAD"; return r }()
-                let (_, headResp) = try await URLSession.shared.data(for: headReq)
+                let headReq: URLRequest = {
+                    var r = URLRequest(url: sourceURL, timeoutInterval: 25)
+                    r.httpMethod = "HEAD"
+                    r.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                    return r
+                }()
+                let (_, headResp) = try await Self.boostSession.data(for: headReq)
                 let http = headResp as? HTTPURLResponse
-                let total = Int64(http?.value(forHTTPHeaderField: "Content-Length") ?? "") ?? items[idx].totalBytes
+                let total = Int64(http?.value(forHTTPHeaderField: "Content-Length") ?? "") ?? fallbackTotal
                 let ranges = (http?.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
                 let streams = (ranges && total >= 256 * 1024) ? 4 : 1
 
-                if !resume || !FileManager.default.fileExists(atPath: partPath) {
+                let existingSize = (try? FileManager.default.attributesOfItem(atPath: partPath)[.size] as? Int64) ?? -1
+                let savedChunks = await MainActor.run { self.items.first(where: { $0.id == id })?.chunkDone }
+                let canResumeChunks = resume && streams > 1 && existingSize == total && savedChunks?.count == streams
+
+                if !canResumeChunks && (streams > 1 || !resume || !ranges || existingSize <= 0) {
                     FileManager.default.createFile(atPath: partPath, contents: nil)
-                    if total > 0 {
+                    if total > 0 && streams > 1 {
                         let fh = try FileHandle(forWritingTo: URL(fileURLWithPath: partPath))
                         try fh.truncate(atOffset: UInt64(total))
                         try fh.close()
@@ -495,65 +570,135 @@ final class Downloads: NSObject, WKDownloadDelegate {
                 await MainActor.run {
                     if let i = self.items.firstIndex(where: { $0.id == id }) {
                         if total > 0 { self.items[i].totalBytes = total }
-                        if !resume { self.items[i].receivedBytes = 0 }
+                        self.items[i].canResume = true
+                        if !canResumeChunks && (streams > 1 || !resume || !ranges) {
+                            self.items[i].receivedBytes = 0
+                        }
+                        if streams > 1 && !canResumeChunks {
+                            self.items[i].chunkDone = Array(repeating: Int64(0), count: streams)
+                        }
                     }
                     self.notify()
+                    self.save()
                 }
 
                 if streams == 1 || total <= 0 {
-                    let (tmp, _) = try await URLSession.shared.download(from: sourceURL)
-                    try? FileManager.default.removeItem(atPath: partPath)
+                    var offset: Int64 = (resume && ranges && existingSize > 0) ? existingSize : 0
+                    let fh = try FileHandle(forWritingTo: URL(fileURLWithPath: partPath))
+                    defer { try? fh.close() }
+                    if offset > 0 { try fh.seek(toOffset: UInt64(offset)) }
+                    var lastReport = Date(), lastBytes = offset
+                    for attempt in 0...6 {
+                        do {
+                            var r = URLRequest(url: sourceURL)
+                            r.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                            if offset > 0 && ranges { r.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range") }
+                            let streamer = RangeChunkStream()
+                            for try await data in streamer.stream(for: r, configuration: Self.boostConfig) {
+                                try Task.checkCancellation()
+                                try fh.write(contentsOf: data)
+                                offset += Int64(data.count)
+                                let dt = Date().timeIntervalSince(lastReport)
+                                if dt >= 0.25 {
+                                    let spd = Int64(Double(offset - lastBytes) / max(0.1, dt))
+                                    lastReport = Date(); lastBytes = offset
+                                    let cur = offset
+                                    await MainActor.run {
+                                        if let i = self.items.firstIndex(where: { $0.id == id }) {
+                                            self.items[i].receivedBytes = cur
+                                            self.items[i].speedBytes = max(0, spd)
+                                        }
+                                        self.notify()
+                                    }
+                                }
+                            }
+                            break
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            if !ranges || attempt >= 6 { throw error }
+                            try await Task.sleep(nanoseconds: UInt64(min(16, 1 << attempt)) * 1_000_000_000)
+                        }
+                    }
+                    try fh.close()
                     try? FileManager.default.removeItem(atPath: destPath)
-                    try FileManager.default.moveItem(at: tmp, to: URL(fileURLWithPath: destPath))
+                    try FileManager.default.moveItem(atPath: partPath, toPath: destPath)
                 } else {
-                    let lock = NSLock()
-                    var totalGot: Int64 = 0
-                    var lastReport = Date()
-                    var lastBytes: Int64 = 0
+                    final class BoostCounters: @unchecked Sendable {
+                        let lock = NSLock()
+                        var chunkDone: [Int64]
+                        var totalGot: Int64
+                        var lastReport = Date()
+                        var lastBytes: Int64
+                        init(_ initial: [Int64]) {
+                            self.chunkDone = initial
+                            let sum = initial.reduce(0, +)
+                            self.totalGot = sum
+                            self.lastBytes = sum
+                        }
+                        func done(for s: Int) -> Int64 { lock.withLock { chunkDone[s] } }
+                        func add(stream s: Int, bytes n: Int64) -> (Bool, Int64, Int64, [Int64]?) {
+                            lock.withLock {
+                                chunkDone[s] += n
+                                totalGot += n
+                                let c = totalGot
+                                let dt = Date().timeIntervalSince(lastReport)
+                                let notifyNow = dt >= 0.25
+                                let sp = notifyNow ? Int64(Double(c - lastBytes) / max(0.1, dt)) : -1
+                                if notifyNow { lastReport = Date(); lastBytes = c }
+                                return (notifyNow, c, sp, notifyNow ? chunkDone : nil)
+                            }
+                        }
+                    }
+                    let initialChunks = canResumeChunks ? (savedChunks ?? Array(repeating: Int64(0), count: streams)) : Array(repeating: Int64(0), count: streams)
+                    let counters = BoostCounters(initialChunks)
                     let chunk = (total + Int64(streams) - 1) / Int64(streams)
 
                     try await withThrowingTaskGroup(of: Void.self) { group in
                         for s in 0..<streams {
-                            let start = Int64(s) * chunk
-                            let end = min(total - 1, start + chunk - 1)
-                            if start > end { continue }
+                            let baseStart = Int64(s) * chunk
+                            let end = min(total - 1, baseStart + chunk - 1)
+                            if baseStart > end { continue }
                             group.addTask {
-                                var r = URLRequest(url: sourceURL)
-                                r.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-                                let (bytes, _) = try await URLSession.shared.bytes(for: r)
                                 let fh = try FileHandle(forWritingTo: URL(fileURLWithPath: partPath))
                                 defer { try? fh.close() }
-                                try fh.seek(toOffset: UInt64(start))
-                                var buf = [UInt8]()
-                                buf.reserveCapacity(65536)
-                                for try await b in bytes {
-                                    try Task.checkCancellation()
-                                    buf.append(b)
-                                    if buf.count >= 65536 {
-                                        fh.write(Data(buf))
-                                        let written = Int64(buf.count)
-                                        buf.removeAll(keepingCapacity: true)
-                                        let (shouldNotify, cur, spd): (Bool, Int64, Int64) = lock.withLock {
-                                            totalGot += written
-                                            let c = totalGot
-                                            let dt = Date().timeIntervalSince(lastReport)
-                                            let notifyNow = dt >= 0.25
-                                            let s = notifyNow ? Int64(Double(c - lastBytes) / max(0.1, dt)) : -1
-                                            if notifyNow { lastReport = Date(); lastBytes = c }
-                                            return (notifyNow, c, s)
-                                        }
-                                        if shouldNotify {
-                                            await MainActor.run {
-                                                if let i = self.items.firstIndex(where: { $0.id == id }) {
-                                                    self.items[i].receivedBytes = cur
-                                                    self.items[i].speedBytes = max(0, spd)
+                                for attempt in 0...6 {
+                                    let doneForChunk = counters.done(for: s)
+                                    let start = baseStart + doneForChunk
+                                    if start > end { return }
+                                    do {
+                                        var r = URLRequest(url: sourceURL)
+                                        r.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+                                        r.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                                        try fh.seek(toOffset: UInt64(start))
+                                        let streamer = RangeChunkStream()
+                                        for try await data in streamer.stream(for: r, configuration: Self.boostConfig) {
+                                            try Task.checkCancellation()
+                                            let remaining = (end - (baseStart + counters.done(for: s))) + 1
+                                            if remaining <= 0 { break }
+                                            let slice = Int64(data.count) <= remaining ? data : data.prefix(Int(remaining))
+                                            try fh.write(contentsOf: slice)
+                                            let written = Int64(slice.count)
+                                            let (shouldNotify, cur, spd, snapshot) = counters.add(stream: s, bytes: written)
+                                            if shouldNotify {
+                                                await MainActor.run {
+                                                    if let i = self.items.firstIndex(where: { $0.id == id }) {
+                                                        self.items[i].receivedBytes = cur
+                                                        self.items[i].speedBytes = max(0, spd)
+                                                        if let snapshot { self.items[i].chunkDone = snapshot }
+                                                    }
+                                                    self.notify()
                                                 }
-                                                self.notify()
                                             }
                                         }
+                                        return
+                                    } catch is CancellationError {
+                                        throw CancellationError()
+                                    } catch {
+                                        if attempt >= 6 { throw error }
+                                        try await Task.sleep(nanoseconds: UInt64(min(16, 1 << attempt)) * 1_000_000_000)
                                     }
                                 }
-                                if !buf.isEmpty { fh.write(Data(buf)) }
                             }
                         }
                         try await group.waitForAll()
@@ -567,6 +712,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
                     Self.applyQuarantine(finalURL, source: sourceURL)
                     if let i = self.items.firstIndex(where: { $0.id == id }) {
                         self.items[i].state = "completed"
+                        self.items[i].chunkDone = nil
                         self.items[i].speedBytes = 0
                         self.items[i].canResume = false
                         self.items[i].completedAt = Date()
@@ -585,13 +731,17 @@ final class Downloads: NSObject, WKDownloadDelegate {
                     }
                 }
             } catch is CancellationError {
-                await MainActor.run { _ = self.boostTasks.removeValue(forKey: id) }
+                await MainActor.run {
+                    _ = self.boostTasks.removeValue(forKey: id)
+                    self.save()
+                }
             } catch {
                 await MainActor.run {
                     if let i = self.items.firstIndex(where: { $0.id == id }) {
                         self.items[i].state = "interrupted"
                         self.items[i].error = error.localizedDescription
                         self.items[i].speedBytes = 0
+                        self.items[i].canResume = true
                     }
                     self.boostTasks.removeValue(forKey: id)
                     self.notify()
@@ -671,6 +821,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
                     self.items[i].url = self.items[i].url.isEmpty ? (download.originalRequest?.url?.absoluteString ?? "") : self.items[i].url
                 }
                 self.notify()
+                self.save()
                 Browser.toast("Downloading \(file.lastPathComponent)…")
                 if Core.settings.downloadBoost, let matchedId, response.expectedContentLength >= 512 * 1024 {
                     self.tryBoost(matchedId)

@@ -74,6 +74,23 @@ final class VaultStore {
         save()
     }
 
+    @discardableResult
+    func update(id: String, origin: String?, username: String, password: String?) -> Bool {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return false }
+        if let origin, !origin.isEmpty, let validOrigin = UrlUtil.origin(origin) {
+            items[idx].origin = validOrigin
+        }
+        items[idx].username = username
+        if let password, !password.isEmpty {
+            guard let sealed = seal(password) else { return false }
+            items[idx].nonce = sealed.nonce
+            items[idx].cipher = sealed.cipher
+        }
+        items[idx].lastUsed = Date()
+        save()
+        return true
+    }
+
     /// Prompts for Touch ID or Mac login password before revealing or copying a password in Settings.
     nonisolated static func authenticate(reason: String) async -> Bool {
         let ctx = LAContext()

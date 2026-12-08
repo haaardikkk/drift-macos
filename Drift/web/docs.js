@@ -33,20 +33,20 @@
       title: 'Getting started',
       pages: [
         {
-          id: 'welcome', title: 'Welcome to Drift', summary: 'What Drift 3.2 is and what it needs on Windows and macOS.',
+          id: 'welcome', title: 'Welcome to Drift', summary: 'What Drift 3.7 is and what it needs on Windows and macOS.',
           body: `
-<p>Drift 3.2 is a small, quiet web browser for <b>Windows</b> and <b>macOS</b>. It blocks ads and trackers out of the box, lets idle tabs nap to save memory, includes a boosted download manager, custom inspect drawer, New Tab notepad and clock, standalone web apps, Widevine DRM playback, and keeps your passwords encrypted locally with zero account and zero telemetry.</p>
+<p>Drift 3.7 is a small, quiet web browser for <b>Windows</b> and <b>macOS</b>. It blocks ads and trackers out of the box, lets idle tabs nap to save memory, handles multi-gigabyte (10 GB+) downloads with 4× resumable boost and link copying, opens third-party Google/Apple/Microsoft logins in a clean separate sign-in window, gives you Brave-inspired bookmark folders and full password detail inspection, and keeps everything encrypted locally with zero telemetry.</p>
 <p>On Windows, Drift uses Microsoft's WebView2 engine; on macOS, it pairs Apple's WebKit engine with a native Swift &amp; Liquid Glass interface.</p>
 <h3>What you need</h3>
 <ul>
   <li><b>Windows:</b> Windows 10 (version 19041 or later) or Windows 11 (64-bit). Available via <b>DriftSetup.exe</b> or the <b>Microsoft Store</b>.</li>
-  <li><b>macOS:</b> macOS 13 Ventura or newer (Universal build for Apple Silicon M-series and Intel Macs) via <b>Drift-3.2.0-mac.dmg</b>.</li>
+  <li><b>macOS:</b> macOS 13 Ventura or newer (Universal build for Apple Silicon M-series and Intel Macs) via <b>Drift-3.7.0-mac.dmg</b>.</li>
 </ul>
 <h3>Your first five minutes</h3>
 <ol>
-  <li>Install Drift from <b>DriftSetup.exe</b>, the <b>Microsoft Store</b>, or <b>Drift-3.2.0-mac.dmg</b>.</li>
+  <li>Install Drift from <b>DriftSetup.exe</b>, the <b>Microsoft Store</b>, or <b>Drift-3.7.0-mac.dmg</b>.</li>
   <li>The Obsidian &amp; Ember setup wizard walks you through your name, theme, wallpaper, search engine and privacy choices, and offers to import your bookmarks and passwords.</li>
-  <li>Press ${k('Ctrl+L')} (or ${k('⌘+L')} on Mac) to navigate, or drag the vertical sidebar edge anytime to resize your sidebar.</li>
+  <li>Press ${k('Ctrl+L')} (or ${k('⌘+L')} on Mac) to navigate, drag the vertical sidebar edge to resize it, or click any saved bookmark/password in Settings to organize or inspect details.</li>
 </ol>
 <div class="note">Everything Drift keeps stays locally on your own computer: <code>%LocalAppData%\\Drift</code> on Windows (and encrypted in CryptoKit + Keychain on Mac). Nothing is uploaded.</div>`,
         },
@@ -60,7 +60,7 @@
 </ul>
 <div class="note"><b>"Windows protected your PC"?</b> Standalone builds from independent developers can show SmartScreen until reputation builds. Prefer zero prompts? Install from the <b>Microsoft Store</b>, or verify <code>Get-FileHash .\\DriftSetup.exe</code> against the SHA-256 on the home page.</div>
 <h3>Installing on macOS</h3>
-<p>Open <b>Drift-3.2.0-mac.dmg</b> and drag <b>Drift</b> into <b>Applications</b>. Drift ships as a Universal binary for both Apple Silicon and Intel Macs.</p>
+<p>Open <b>Drift-3.7.0-mac.dmg</b> and drag <b>Drift</b> into <b>Applications</b>. Drift ships as a Universal binary for both Apple Silicon and Intel Macs.</p>
 <h3>Updating</h3>
 <p>The standalone Windows installer checks <code>driftbrowser.github.io/update.json</code> quietly, verifies the SHA-256 hash, and installs on close (or immediately from <b>Settings → About Drift</b>). The Microsoft Store version updates automatically through the Store.</p>
 <h3>Uninstalling</h3>

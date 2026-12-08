@@ -115,12 +115,41 @@ enum UrlUtil {
         return "\(scheme)://\(host)"
     }
 
+    private static let sharedHosts: Set<String> = [
+        "github.io", "gitlab.io", "netlify.app", "vercel.app", "pages.dev", "workers.dev", "web.app", "firebaseapp.com",
+        "herokuapp.com", "azurewebsites.net", "cloudfront.net", "appspot.com", "blogspot.com", "wordpress.com",
+        "s3.amazonaws.com", "onrender.com", "glitch.me", "repl.co", "fly.dev", "ngrok.io", "ngrok-free.app",
+        "surge.sh", "neocities.org", "tumblr.com", "substack.com", "carrd.co", "wixsite.com", "weebly.com", "myshopify.com",
+    ]
+
     static func canUseCredential(entryOrigin: String, pageUrl: String) -> Bool {
         guard let e = URL(string: entryOrigin), let p = URL(string: pageUrl),
               let eHost = e.host?.lowercased(), let pHost = p.host?.lowercased(),
               let eScheme = e.scheme?.lowercased(), let pScheme = p.scheme?.lowercased() else { return false }
+        if pScheme != "https" && !(pScheme == "http" && isLocal(pHost)) { return false }
         if eScheme == "https" && pScheme != "https" { return false }
         if eHost == pHost { return true }
-        return pHost.hasSuffix("." + eHost) || eHost.hasSuffix("." + pHost)
+        let related = pHost.hasSuffix("." + eHost) || eHost.hasSuffix("." + pHost)
+        guard related else { return false }
+        let shorter = eHost.count < pHost.count ? eHost : pHost
+        let parts = shorter.split(separator: ".")
+        let site = parts.count <= 2 ? shorter : parts.suffix(parts.last?.count == 2 && parts[parts.count - 2].count <= 3 ? 3 : 2).joined(separator: ".")
+        return shorter.contains(".") && !sharedHosts.contains(shorter) && !sharedHosts.contains(site)
+    }
+
+    private static let signInHosts = [
+        "accounts.google.com", "accounts.youtube.com",
+        "login.microsoftonline.com", "login.live.com", "account.live.com", "login.windows.net",
+        "appleid.apple.com", "idmsa.apple.com",
+        "auth0.com", "okta.com", "login.yahoo.com", "signin.aws.amazon.com",
+    ]
+
+    static func isSignInPopupUrl(_ url: String?) -> Bool {
+        guard let url, let u = URL(string: url), let host = u.host?.lowercased(), !host.isEmpty else { return false }
+        if signInHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
+        if host == "github.com" && u.path.lowercased().hasPrefix("/login/oauth") { return true }
+        let pq = (u.path + "?" + (u.query ?? "")).lowercased()
+        return pq.contains("/oauth/") || pq.contains("/oauth2/") || pq.contains("/authorize?") ||
+               pq.contains("/auth/login") || pq.contains("/saml/") || pq.contains("/oidc/")
     }
 }

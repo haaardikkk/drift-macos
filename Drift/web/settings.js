@@ -15,6 +15,9 @@ const I = {
   trash: '<path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>',
   open: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   appearance: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/>',
   tabs: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M3 11h18M7 7V4h6v3"/>',
   find: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -280,33 +283,152 @@ Drift.on('cleared', () => toast('Cleared'));
 let pwItems = [];
 let pwNever = [];
 const revealed = {};
+let pwSelectedId = null;
+let pwEditing = false;
+let pwAdding = false;
+
+function fmtPwDate(v) {
+  if (!v) return '—';
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 function renderPasswords() {
-  const q = h('input', { type: 'search', class: 'search', placeholder: 'Search passwords' });
+  const isMac = S && S.platform === 'mac';
+  const authLabel = isMac ? 'Touch ID' : 'Windows Hello';
+  const sec = $('#passwords');
+
+  // Detail view for an existing saved credential (Brave Password Manager style)
+  if (pwSelectedId) {
+    const entry = pwItems.find((x) => x.id === pwSelectedId);
+    if (!entry) { pwSelectedId = null; pwEditing = false; }
+    else {
+      const host = hostOf(entry.origin);
+      const isRevealed = Object.prototype.hasOwnProperty.call(revealed, entry.id);
+
+      const backRow = h('div', { class: 'tools' },
+        h('button', { class: 'btn', onclick: () => { delete revealed[entry.id]; pwSelectedId = null; pwEditing = false; renderPasswords(); } }, '← Back to Passwords'),
+        h('button', { class: 'btn', onclick: () => Drift.send('open-tab', { url: entry.origin }) }, 'Open website ↗'));
+
+      if (pwEditing) {
+        const originIn = h('input', { type: 'text', value: entry.origin, placeholder: 'https://example.com' });
+        const userIn = h('input', { type: 'text', value: entry.username || '', placeholder: 'Username or email' });
+        const passIn = h('input', { type: 'password', value: isRevealed ? revealed[entry.id] : '', placeholder: 'Leave blank to keep existing password' });
+        const card = h('div', { class: 'group' },
+          h('div', { class: 'pw-detail-head' },
+            h('div', { class: 'letter', style: { '--c': letterColor(host) } }, host.charAt(0).toUpperCase()),
+            h('div', { class: 'txt' }, h('h3', {}, `Edit ${host}`), h('small', { class: 'muted' }, `${authLabel} verifies changes`))),
+          h('div', { class: 'pw-field' }, h('span', { class: 'lbl' }, 'Website'), originIn),
+          h('div', { class: 'pw-field' }, h('span', { class: 'lbl' }, 'Username'), userIn),
+          h('div', { class: 'pw-field' }, h('span', { class: 'lbl' }, 'Password'), passIn),
+          h('div', { class: 'pw-field', style: { justifyContent: 'flex-end', gap: '8px' } },
+            h('button', { class: 'btn', onclick: () => { pwEditing = false; renderPasswords(); } }, 'Cancel'),
+            h('button', { class: 'btn primary', onclick: () => {
+              Drift.send('pw-update', { id: entry.id, origin: originIn.value.trim(), username: userIn.value, password: passIn.value });
+              pwEditing = false;
+              renderPasswords();
+            } }, 'Save changes')));
+        sec.replaceChildren(h('h2', {}, 'Passwords'), h('p', { class: 'lead' }, `Editing saved credential for ${host}`), backRow, card);
+        return;
+      }
+
+      const detailCard = h('div', { class: 'group' },
+        h('div', { class: 'pw-detail-head' },
+          h('div', { class: 'letter', style: { '--c': letterColor(host) } }, host.charAt(0).toUpperCase()),
+          h('div', { class: 'txt' }, h('h3', {}, host), h('small', { class: 'muted' }, entry.origin)),
+          h('div', { class: 'acts', style: { opacity: '1' } },
+            h('button', { class: 'btn', onclick: () => { pwEditing = true; renderPasswords(); } }, 'Edit'),
+            h('button', { class: 'btn', style: { color: 'var(--danger)' }, onclick: () => {
+              if (confirm(`Delete the saved password for ${host}?`)) {
+                Drift.send('pw-delete', { id: entry.id });
+                delete revealed[entry.id];
+                pwSelectedId = null;
+                renderPasswords();
+              }
+            } }, 'Delete'))),
+        h('div', { class: 'pw-field' },
+          h('span', { class: 'lbl' }, 'Website'),
+          h('span', { class: 'val' }, entry.origin),
+          iconBtn('copy', 'Copy website URL', () => Drift.send('pw-copy-origin', { id: entry.id })),
+          iconBtn('open', 'Open website', () => Drift.send('open-tab', { url: entry.origin }))),
+        h('div', { class: 'pw-field' },
+          h('span', { class: 'lbl' }, 'Username'),
+          h('span', { class: 'val' }, entry.username || '(none)'),
+          entry.username ? iconBtn('copy', 'Copy username', () => Drift.send('pw-copy-user', { id: entry.id })) : null),
+        h('div', { class: 'pw-field' },
+          h('span', { class: 'lbl' }, 'Password'),
+          h('span', { class: 'val pw' }, isRevealed ? revealed[entry.id] : '••••••••••••'),
+          iconBtn('eye', isRevealed ? 'Hide password' : `Show password (${authLabel})`, () => {
+            if (isRevealed) { delete revealed[entry.id]; renderPasswords(); }
+            else Drift.send('pw-reveal', { id: entry.id });
+          }),
+          iconBtn('copy', `Copy password (${authLabel})`, () => Drift.send('pw-copy', { id: entry.id }))),
+        h('div', { class: 'pw-meta-row' },
+          h('span', {}, `Saved: ${fmtPwDate(entry.created)}`),
+          h('span', {}, `Last used: ${fmtPwDate(entry.lastUsed)}`)));
+
+      sec.replaceChildren(
+        h('h2', {}, 'Passwords'),
+        h('p', { class: 'lead' }, `Encrypted with ${isMac ? 'macOS Keychain & CryptoKit' : 'Windows DPAPI'} · ${authLabel} protects reveal & copy`),
+        backRow,
+        detailCard);
+      return;
+    }
+  }
+
+  const addPanel = pwAdding ? (() => {
+    const oIn = h('input', { type: 'text', placeholder: 'Website URL (e.g. https://github.com)' });
+    const uIn = h('input', { type: 'text', placeholder: 'Username or email' });
+    const pIn = h('input', { type: 'password', placeholder: 'Password' });
+    return h('div', { class: 'bm-form' },
+      h('b', { style: { fontSize: '14px' } }, 'Add a new password'),
+      h('div', { class: 'bm-form-grid' },
+        h('label', {}, 'Website', oIn),
+        h('label', {}, 'Username', uIn)),
+      h('label', {}, 'Password', pIn),
+      h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } },
+        h('button', { class: 'btn', onclick: () => { pwAdding = false; renderPasswords(); } }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: () => {
+          if (!oIn.value.trim() || !pIn.value) { toast('Enter both website and password'); return; }
+          Drift.send('pw-add', { origin: oIn.value.trim(), username: uIn.value, password: pIn.value });
+          pwAdding = false;
+        } }, 'Save password')));
+  })() : null;
+
+  const q = h('input', { type: 'search', class: 'search', placeholder: 'Search passwords by website or username' });
   const list = h('div', { class: 'list' });
   const draw = () => {
     const f = q.value.toLowerCase();
-    const items = pwItems.filter((p) => !f || p.origin.toLowerCase().includes(f) || p.username.toLowerCase().includes(f));
+    const items = pwItems.filter((p) => !f || p.origin.toLowerCase().includes(f) || (p.username || '').toLowerCase().includes(f));
     list.replaceChildren(...(items.length ? items.map((p, i) => {
       const host = hostOf(p.origin);
       const pw = h('span', { class: 'pw' }, revealed[p.id] ?? '••••••••••');
-      return h('div', { class: 'item', style: { animationDelay: `${Math.min(i, 20) * 20}ms` } },
+      return h('div', {
+        class: 'item pw-row',
+        style: { animationDelay: `${Math.min(i, 20) * 20}ms` },
+        onclick: () => { pwSelectedId = p.id; pwEditing = false; renderPasswords(); },
+      },
         h('div', { class: 'letter', style: { '--c': letterColor(host) } }, host.charAt(0).toUpperCase()),
         h('div', { class: 'txt' }, h('b', {}, host), h('small', {}, p.username || '(no username)')),
         pw,
-        h('div', { class: 'acts' },
-          iconBtn('eye', 'Show (asks Windows Hello)', () => { if (revealed[p.id]) { delete revealed[p.id]; draw(); } else Drift.send('pw-reveal', { id: p.id }); }),
-          iconBtn('copy', 'Copy (asks Windows Hello)', () => Drift.send('pw-copy', { id: p.id })),
-          iconBtn('trash', 'Delete', () => { if (confirm(`Delete the saved password for ${host}?`)) Drift.send('pw-delete', { id: p.id }); }, true)));
-    }) : [h('div', { class: 'empty' }, pwItems.length ? 'No match.' : 'No saved passwords yet. Sign in somewhere and Drift will offer to save it.')]));
+        h('div', { class: 'acts', onclick: (e) => e.stopPropagation() },
+          iconBtn('eye', `Show (${authLabel})`, () => { if (revealed[p.id]) { delete revealed[p.id]; draw(); } else Drift.send('pw-reveal', { id: p.id }); }),
+          iconBtn('copy', `Copy (${authLabel})`, () => Drift.send('pw-copy', { id: p.id })),
+          iconBtn('trash', 'Delete', () => { if (confirm(`Delete the saved password for ${host}?`)) Drift.send('pw-delete', { id: p.id }); }, true)),
+        h('span', { class: 'pw-chev', title: 'View details' }, '›'));
+    }) : [h('div', { class: 'empty' }, pwItems.length ? 'No match.' : 'No saved passwords yet. Sign in somewhere or click Add password.')]));
   };
   q.oninput = draw;
   const never = pwNever.length ? group('Never offered on', ...pwNever.map((o) => h('div', { class: 'item' },
     h('div', { class: 'txt' }, h('b', {}, hostOf(o))), h('button', { class: 'btn ghost', onclick: () => Drift.send('never-remove', { origin: o }) }, 'Remove')))) : null;
 
-  $('#passwords').replaceChildren(
+  sec.replaceChildren(
     h('h2', {}, 'Passwords'),
-    h('p', { class: 'lead' }, `${pwItems.length} saved · encrypted with your Windows account · Windows Hello asks before one is shown or copied`),
-    h('div', { class: 'tools' }, h('button', { class: 'btn primary', onclick: () => Drift.send('pw-import') }, 'Import from CSV…')),
+    h('p', { class: 'lead' }, `${pwItems.length} saved · click any row to inspect website, username & password · protected by ${authLabel}`),
+    h('div', { class: 'tools' },
+      h('button', { class: 'btn primary', onclick: () => { pwAdding = !pwAdding; renderPasswords(); } }, '+ Add password'),
+      h('button', { class: 'btn', onclick: () => Drift.send('pw-import') }, 'Import from CSV…')),
+    addPanel,
     q, h('div', { class: 'group' }, list), never,
   );
   draw();
@@ -315,8 +437,13 @@ function renderPasswords() {
 Drift.on('pw-list', (m) => { pwItems = m.items || []; pwNever = m.never || []; renderPasswords(); });
 Drift.on('pw-revealed', (m) => {
   revealed[m.id] = m.password;
-  renderPasswords.redraw && renderPasswords.redraw();
-  setTimeout(() => { delete revealed[m.id]; renderPasswords.redraw && renderPasswords.redraw(); }, 20000);
+  if (pwSelectedId === m.id) renderPasswords();
+  else renderPasswords.redraw && renderPasswords.redraw();
+  setTimeout(() => {
+    delete revealed[m.id];
+    if (pwSelectedId === m.id) renderPasswords();
+    else renderPasswords.redraw && renderPasswords.redraw();
+  }, 20000);
 });
 Drift.on('pw-imported', (m) => {
   if (!m.hasFile) return;
@@ -325,59 +452,247 @@ Drift.on('pw-imported', (m) => {
 });
 Drift.on('csv-deleted', (m) => toast(m.ok ? 'CSV file deleted' : "Couldn't delete the CSV. Please delete it yourself."));
 
-// ───────────── Bookmarks ─────────────
+// ───────────── Bookmarks (Brave-style manager) ─────────────
 let bmItems = [];
+let bmFolders = [];
 let bmSources = [];
-const bmClosed = new Set();
+let bmSelectedFolder = '*'; // '*' = All bookmarks | '' = Bookmarks bar root | 'Folder/Sub'
+let bmEditingId = null;
+let bmAdding = false;
+let bmFolderAdding = false;
+let bmRenamingFolder = null;
+let bmShowImport = false;
+let bmDragId = null;
+
 function bmIcon(b, host) {
   return b.icon ? h('img', { class: 'bm-fav', src: b.icon, alt: '' })
     : h('div', { class: 'letter', style: { '--c': letterColor(host), width: '26px', height: '26px', borderRadius: '8px', fontSize: '12px' } }, host.charAt(0).toUpperCase());
 }
+
+function bmAllFolderPaths() {
+  const set = new Set(bmFolders || []);
+  for (const b of bmItems) {
+    const f = (b.folder || '').trim();
+    if (!f) continue;
+    const parts = f.split('/').filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) set.add(parts.slice(0, i).join('/'));
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+function bmFolderOptions(selected) {
+  const opts = [h('option', { value: '', selected: !selected }, 'Bookmarks Bar (top level)')];
+  for (const f of bmAllFolderPaths()) {
+    opts.push(h('option', { value: f, selected: selected === f }, f.split('/').join(' › ')));
+  }
+  return opts;
+}
+
 function bmRow(b, i, showFolder) {
   const host = hostOf(b.url);
-  return h('div', { class: 'item', style: { animationDelay: `${Math.min(i, 20) * 15}ms` } },
+  const moveSel = h('select', {
+    class: 'bm-move-sel',
+    title: 'Move to folder',
+    onchange: (e) => Drift.send('bm-move', { id: b.id, folder: e.target.value }),
+  }, ...bmFolderOptions(b.folder || ''));
+
+  return h('div', {
+    class: 'item',
+    draggable: 'true',
+    style: { animationDelay: `${Math.min(i, 20) * 12}ms` },
+    ondragstart: (e) => { bmDragId = b.id; e.dataTransfer?.setData('text/plain', b.id); },
+    ondragend: () => { bmDragId = null; },
+  },
     bmIcon(b, host),
-    h('div', { class: 'txt' }, h('b', {}, b.title || host), h('small', {}, (showFolder && b.folder ? `${b.folder.split('/').join(' › ')} · ` : '') + host)),
+    h('div', { class: 'txt' },
+      h('b', {}, b.title || host),
+      h('small', {},
+        showFolder && b.folder ? h('span', { class: 'bm-chip' }, b.folder.split('/').join(' › ')) : null,
+        b.url || host)),
+    moveSel,
     h('div', { class: 'acts' },
+      iconBtn('edit', 'Edit bookmark name, URL or folder', () => { bmAdding = false; bmEditingId = bmEditingId === b.id ? null : b.id; renderBookmarks(); }),
+      iconBtn('copy', 'Copy link', () => Drift.send('bm-copy', { id: b.id })),
       iconBtn('open', 'Open in a new tab', () => Drift.send('open-tab', { url: b.url })),
-      iconBtn('trash', 'Delete', () => Drift.send('bm-delete', { id: b.id }), true)));
+      iconBtn('trash', 'Delete bookmark', () => Drift.send('bm-delete', { id: b.id }), true)));
 }
+
 function renderBookmarks() {
-  const q = h('input', { type: 'search', class: 'search', placeholder: 'Search bookmarks' });
-  const box = h('div', {});
-  const draw = () => {
-    const f = q.value.toLowerCase();
-    if (!bmItems.length) { box.replaceChildren(h('div', { class: 'group' }, h('div', { class: 'empty' }, 'No bookmarks yet. Press Ctrl+D on any page, or import below.'))); return; }
-    if (f) {
-      const items = bmItems.filter((b) => (b.title || '').toLowerCase().includes(f) || b.url.toLowerCase().includes(f) || (b.folder || '').toLowerCase().includes(f)).slice(0, 600);
-      box.replaceChildren(h('div', { class: 'group' }, h('div', { class: 'list' }, ...(items.length ? items.map((b, i) => bmRow(b, i, true)) : [h('div', { class: 'empty' }, 'No match.')]))));
-      return;
+  const folders = bmAllFolderPaths();
+  if (bmSelectedFolder !== '*' && bmSelectedFolder !== '' && !folders.includes(bmSelectedFolder)) {
+    bmSelectedFolder = '*';
+  }
+  const q = h('input', { type: 'search', class: 'search', placeholder: 'Search bookmarks by name, URL, or folder' });
+  const mainPane = h('div', {});
+
+  const makeDropHandlers = (targetFolder) => ({
+    ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('drop-on'); },
+    ondragleave: (e) => { e.currentTarget.classList.remove('drop-on'); },
+    ondrop: (e) => {
+      e.preventDefault();
+      e.currentTarget.classList.remove('drop-on');
+      const id = bmDragId || e.dataTransfer?.getData('text/plain');
+      if (id) Drift.send('bm-move', { id, folder: targetFolder });
+    },
+  });
+
+  const treeRows = [
+    h('div', {
+      class: `bm-trow${bmSelectedFolder === '*' ? ' on' : ''}`,
+      onclick: () => { bmSelectedFolder = '*'; renderBookmarks(); },
+    }, svg('bookmarks'), h('span', { class: 't-lbl' }, 'All Bookmarks'), h('span', { class: 't-cnt' }, String(bmItems.length))),
+    h('div', {
+      class: `bm-trow${bmSelectedFolder === '' ? ' on' : ''}`,
+      onclick: () => { bmSelectedFolder = ''; renderBookmarks(); },
+      ...makeDropHandlers(''),
+    }, svg('folder'), h('span', { class: 't-lbl' }, 'Bookmarks Bar'),
+      h('span', { class: 't-cnt' }, String(bmItems.filter((b) => !(b.folder || '')).length))),
+  ];
+
+  for (const f of folders) {
+    const parts = f.split('/');
+    const depth = parts.length - 1;
+    const count = bmItems.filter((b) => (b.folder || '') === f || (b.folder || '').startsWith(`${f}/`)).length;
+
+    if (bmRenamingFolder === f) {
+      const rnIn = h('input', { type: 'text', value: parts[parts.length - 1], style: { flex: '1', minWidth: '0', padding: '4px 8px', fontSize: '12.5px' } });
+      const commit = () => {
+        const clean = rnIn.value.trim().replace(/[\\/]+/g, '');
+        if (clean) {
+          const newPath = parts.slice(0, -1).concat(clean).join('/');
+          Drift.send('bm-folder-rename', { oldPath: f, newPath });
+          if (bmSelectedFolder === f) bmSelectedFolder = newPath;
+        }
+        bmRenamingFolder = null;
+        renderBookmarks();
+      };
+      rnIn.onkeydown = (e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { bmRenamingFolder = null; renderBookmarks(); } };
+      treeRows.push(h('div', { class: 'bm-trow', style: { paddingLeft: `${10 + depth * 14}px` } },
+        rnIn, h('button', { class: 'btn', style: { padding: '4px 8px', fontSize: '11.5px' }, onclick: commit }, 'Save')));
+      continue;
     }
-    // Folders exactly as they were saved, in their original order.
-    const folders = new Map();
-    for (const b of bmItems) { const k = b.folder || ''; if (!folders.has(k)) folders.set(k, []); folders.get(k).push(b); }
-    box.replaceChildren(...[...folders].map(([name, list]) => {
-      const parts = name ? name.split('/') : ['Bookmarks'];
-      const open = !bmClosed.has(name);
-      const body = h('div', { class: 'list' }, ...(open ? list.map((b, i) => bmRow(b, i, false)) : []));
-      const head = h('button', { class: `bm-folder${open ? ' open' : ''}`, onclick: () => { bmClosed.has(name) ? bmClosed.delete(name) : bmClosed.add(name); draw(); } },
-        h('span', { class: 'chev' }, '›'),
-        h('span', { class: 'path' }, ...parts.slice(0, -1).map((p) => h('span', { class: 'up' }, `${p} › `)), h('b', {}, parts[parts.length - 1])),
-        h('span', { class: 'count' }, String(list.length)));
-      return h('div', { class: 'group bm-group' }, head, body);
-    }));
+
+    const editBtn = h('button', { class: 'bm-mini', title: 'Rename folder', onclick: (e) => { e.stopPropagation(); bmRenamingFolder = f; renderBookmarks(); } }, svg('edit'));
+    const delBtn = h('button', { class: 'bm-mini red', title: 'Delete folder', onclick: (e) => {
+      e.stopPropagation();
+      const hasInside = count > 0;
+      const msg = hasInside ? `Delete folder “${parts[parts.length - 1]}”? Its ${count} bookmark(s) will move out to the parent folder.` : `Delete empty folder “${parts[parts.length - 1]}”?`;
+      if (confirm(msg)) {
+        if (bmSelectedFolder === f || bmSelectedFolder.startsWith(`${f}/`)) bmSelectedFolder = '*';
+        Drift.send('bm-folder-delete', { path: f, deleteItems: false });
+      }
+    } }, svg('trash'));
+
+    treeRows.push(h('div', {
+      class: `bm-trow${bmSelectedFolder === f ? ' on' : ''}`,
+      style: { paddingLeft: `${10 + depth * 14}px` },
+      onclick: () => { bmSelectedFolder = f; renderBookmarks(); },
+      ...makeDropHandlers(f),
+    },
+      svg('folder'),
+      h('span', { class: 't-lbl', title: f }, parts[parts.length - 1]),
+      h('span', { class: 't-cnt' }, String(count)),
+      h('div', { class: 't-acts' }, editBtn, delBtn)));
+  }
+
+  const newFolderForm = bmFolderAdding ? (() => {
+    const parent = bmSelectedFolder === '*' ? '' : bmSelectedFolder;
+    const fIn = h('input', { type: 'text', placeholder: parent ? `New subfolder in ${parent}` : 'Folder name (e.g. Work or Work/Docs)' });
+    const create = () => {
+      const raw = fIn.value.trim();
+      if (!raw) return;
+      const full = parent ? `${parent}/${raw}` : raw;
+      Drift.send('bm-folder-add', { path: full });
+      bmFolderAdding = false;
+      bmSelectedFolder = full.split('/').map((s) => s.trim()).filter(Boolean).join('/');
+    };
+    fIn.onkeydown = (e) => { if (e.key === 'Enter') create(); if (e.key === 'Escape') { bmFolderAdding = false; renderBookmarks(); } };
+    return h('div', { class: 'bm-form' },
+      h('b', { style: { fontSize: '13.5px' } }, parent ? `New folder inside “${parent.split('/').join(' › ')}”` : 'Create new bookmark folder'),
+      h('div', { style: { display: 'flex', gap: '8px' } }, fIn,
+        h('button', { class: 'btn primary', onclick: create }, 'Create'),
+        h('button', { class: 'btn', onclick: () => { bmFolderAdding = false; renderBookmarks(); } }, 'Cancel')));
+  })() : null;
+
+  const bmEditor = (bmAdding || bmEditingId) ? (() => {
+    const existing = bmEditingId ? bmItems.find((x) => x.id === bmEditingId) : null;
+    if (bmEditingId && !existing) { bmEditingId = null; return null; }
+    const titleIn = h('input', { type: 'text', value: existing ? existing.title : '', placeholder: 'Bookmark name' });
+    const urlIn = h('input', { type: 'text', value: existing ? existing.url : '', placeholder: 'https://example.com' });
+    const defaultFolder = existing ? (existing.folder || '') : (bmSelectedFolder === '*' ? '' : bmSelectedFolder);
+    const folderSel = h('select', {}, ...bmFolderOptions(defaultFolder));
+    const save = () => {
+      if (!urlIn.value.trim()) { toast('Enter a valid URL'); return; }
+      if (existing) {
+        Drift.send('bm-edit', { id: existing.id, title: titleIn.value.trim(), url: urlIn.value.trim(), folder: folderSel.value });
+        bmEditingId = null;
+      } else {
+        Drift.send('bm-add', { title: titleIn.value.trim(), url: urlIn.value.trim(), folder: folderSel.value });
+        bmAdding = false;
+      }
+      renderBookmarks();
+    };
+    return h('div', { class: 'bm-form' },
+      h('b', { style: { fontSize: '14px' } }, existing ? 'Edit bookmark' : 'Add bookmark'),
+      h('div', { class: 'bm-form-grid' },
+        h('label', {}, 'Name', titleIn),
+        h('label', {}, 'Folder', folderSel)),
+      h('label', {}, 'URL', urlIn),
+      h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } },
+        h('button', { class: 'btn', onclick: () => { bmAdding = false; bmEditingId = null; renderBookmarks(); } }, 'Cancel'),
+        h('button', { class: 'btn primary', onclick: save }, existing ? 'Save changes' : 'Add bookmark')));
+  })() : null;
+
+  const drawList = () => {
+    const f = q.value.toLowerCase();
+    let list;
+    let crumbText = 'All Bookmarks';
+    if (f) {
+      list = bmItems.filter((b) => (b.title || '').toLowerCase().includes(f) || b.url.toLowerCase().includes(f) || (b.folder || '').toLowerCase().includes(f)).slice(0, 600);
+      crumbText = `Search results (${list.length})`;
+    } else if (bmSelectedFolder === '*') {
+      list = bmItems;
+      crumbText = `All Bookmarks (${list.length})`;
+    } else if (bmSelectedFolder === '') {
+      list = bmItems.filter((b) => !(b.folder || ''));
+      crumbText = `Bookmarks Bar (${list.length})`;
+    } else {
+      list = bmItems.filter((b) => (b.folder || '') === bmSelectedFolder);
+      crumbText = `${bmSelectedFolder.split('/').join(' › ')} (${list.length})`;
+    }
+
+    mainPane.replaceChildren(
+      h('div', { class: 'bm-bar' },
+        h('span', { class: 'bm-crumb' }, crumbText),
+        h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Tip: Drag a bookmark onto any folder on the left to move it')),
+      h('div', { class: 'group' },
+        h('div', { class: 'list' }, ...(list.length ? list.map((b, i) => bmRow(b, i, bmSelectedFolder === '*' || !!f))
+          : [h('div', { class: 'empty' }, f ? 'No bookmarks match that search.' : 'This folder has no bookmarks yet. Add one above or drag a bookmark here.')]))));
   };
-  q.oninput = draw;
+  q.oninput = drawList;
+
+  const importBox = bmShowImport ? group('Import bookmarks', h('div', { class: 'chips' },
+    ...bmSources.map((s) => h('button', { class: 'btn', onclick: (e) => { e.target.disabled = true; Drift.send('bm-import', { id: s.id }); } }, `From ${s.name}`)),
+    h('button', { class: 'btn ghost', onclick: () => Drift.send('bm-import', { id: 'html' }) }, 'From an HTML file…'))) : null;
+
   $('#bookmarks').replaceChildren(
-    h('h2', {}, 'Bookmarks'), h('p', { class: 'lead' }, `${bmItems.length} saved`),
-    group('Import', h('div', { class: 'chips' },
-      ...bmSources.map((s) => h('button', { class: 'btn', onclick: (e) => { e.target.disabled = true; Drift.send('bm-import', { id: s.id }); } }, `From ${s.name}`)),
-      h('button', { class: 'btn ghost', onclick: () => Drift.send('bm-import', { id: 'html' }) }, 'From an HTML file…'))),
-    q, box,
+    h('h2', {}, 'Bookmarks'),
+    h('p', { class: 'lead' }, `${bmItems.length} saved · ${folders.length} folder${folders.length === 1 ? '' : 's'} · organize, edit & drag into folders`),
+    h('div', { class: 'tools' },
+      h('button', { class: 'btn primary', onclick: () => { bmEditingId = null; bmAdding = !bmAdding; renderBookmarks(); } }, '+ Add bookmark'),
+      h('button', { class: 'btn', onclick: () => { bmFolderAdding = !bmFolderAdding; renderBookmarks(); } }, '+ New folder'),
+      h('button', { class: 'btn', onclick: () => { bmShowImport = !bmShowImport; renderBookmarks(); } }, bmShowImport ? 'Hide import' : 'Import…')),
+    importBox,
+    newFolderForm,
+    bmEditor,
+    q,
+    h('div', { class: 'bm-shell' },
+      h('div', { class: 'bm-tree' }, ...treeRows),
+      mainPane),
   );
-  draw();
+  drawList();
 }
-Drift.on('bm-list', (m) => { bmItems = m.items || []; renderBookmarks(); });
+Drift.on('bm-list', (m) => { bmItems = m.items || []; bmFolders = m.folders || []; renderBookmarks(); });
 Drift.on('bm-sources', (m) => { bmSources = m.items || []; renderBookmarks(); });
 Drift.on('bm-imported', (m) => { toast(m.text); $$('#bookmarks .btn').forEach((b) => { b.disabled = false; }); });
 
